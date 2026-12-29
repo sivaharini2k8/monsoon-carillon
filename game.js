@@ -82,15 +82,48 @@ const GAME_STATES = {
 
 let currentState = GAME_STATES.MENU;
 
-// Level 1 configuration: 5 bells, simple 2-note harmonic puzzles, calm water
-const ACTIVE_BELL_COUNT = 5;
-
-// Harmonic chord acoustic gates
-const ACOUSTIC_GATES = [
-  { name: "Gate 1", chord: ["1", "3"], terraces: [0, 1] },
-  { name: "Gate 2", chord: ["2", "4"], terraces: [2, 3] },
-  { name: "Gate 3", chord: ["3", "5"], terraces: [4, 5] },
+// Level definitions: Level 1 (beginner 5 bells) & Level 2 (active 6 bells)
+const LEVELS = [
+  {
+    name: "Level 1",
+    bellCount: 5,
+    flowSpeed: 42,
+    alignTol: 1.35,
+    hint: "Level 1: Click bells or press 1–5 to match the chord",
+    gates: [
+      { name: "Gate 1", chord: ["1", "3"], terraces: [0, 1] },
+      { name: "Gate 2", chord: ["2", "4"], terraces: [2, 3] },
+      { name: "Gate 3", chord: ["3", "5"], terraces: [4, 5] },
+    ],
+  },
+  {
+    name: "Level 2",
+    bellCount: 6,
+    flowSpeed: 98,
+    alignTol: 0.85,
+    hint: "Level 2: Click bells or press 1–6 • Active monsoon runoff!",
+    gates: [
+      { name: "Gate 1", chord: ["1", "3", "5"], terraces: [0, 1] },
+      { name: "Gate 2", chord: ["2", "4", "6"], terraces: [2, 3] },
+      { name: "Gate 3", chord: ["1", "4", "6"], terraces: [4, 5] },
+    ],
+  },
 ];
+
+let currentLevelIndex = 0;
+let ACTIVE_BELL_COUNT = LEVELS[0].bellCount;
+let ACOUSTIC_GATES = LEVELS[0].gates;
+
+function loadLevel(index) {
+  currentLevelIndex = index;
+  const lvl = LEVELS[currentLevelIndex];
+  ACTIVE_BELL_COUNT = lvl.bellCount;
+  ACOUSTIC_GATES = lvl.gates;
+  if (selectedBellIndex >= ACTIVE_BELL_COUNT) {
+    selectedBellIndex = 0;
+  }
+  resetGates();
+}
 
 let currentGateIndex = 0;
 let matchedNotes = new Set();
@@ -135,8 +168,7 @@ function normalizeAngle(a) {
 }
 
 function isRingAligned(gateIdx) {
-  // Generous alignment tolerance for beginner-friendly Level 1
-  return Math.abs(normalizeAngle(ringAngles[gateIdx])) < 1.35;
+  return Math.abs(normalizeAngle(ringAngles[gateIdx])) < LEVELS[currentLevelIndex].alignTol;
 }
 
 function showFeedback(text, color, duration = 1.2) {
@@ -191,7 +223,11 @@ function checkChordHit(note) {
         currentGateIndex += 1;
         if (currentGateIndex >= ACOUSTIC_GATES.length) {
           setTimeout(() => {
-            if (currentState === GAME_STATES.PLAYING) {
+            if (currentState !== GAME_STATES.PLAYING) return;
+            if (currentLevelIndex + 1 < LEVELS.length) {
+              loadLevel(currentLevelIndex + 1);
+              showFeedback("Level 2 Unlocked! 6 Bells Active", "#9bf5cd", 1.8);
+            } else {
               setState(GAME_STATES.WIN);
             }
           }, 550);
@@ -220,7 +256,7 @@ function setState(nextState) {
       currentState === GAME_STATES.WIN ||
       currentState === GAME_STATES.LOSE)
   ) {
-    resetGates();
+    loadLevel(0);
   }
   currentState = nextState;
 }
@@ -583,7 +619,8 @@ function drawSluice(tr, index, t) {
   const streakCount = 4;
   for (let k = 0; k < streakCount; k++) {
     const ox = sx - sw / 2 + 3 + k * 4;
-    const offset = ((t * 42 + k * 19 + index * 11) % (dropH + 14)) - 14;
+    const flowSpeed = LEVELS[currentLevelIndex].flowSpeed;
+    const offset = ((t * flowSpeed + k * 19 + index * 11) % (dropH + 14)) - 14;
     ctx.beginPath();
     ctx.moveTo(ox, topY + offset);
     ctx.lineTo(ox, topY + offset + 12);
@@ -722,16 +759,16 @@ function drawTitleOverlay() {
     ctx.fillText(note, x + pillW / 2, pillY + pillH / 2 + 0.5);
   });
 
-  // Beginner-friendly instruction strip at bottom
+  // Level-specific instruction strip at bottom
   ctx.fillStyle = "rgba(12, 26, 30, 0.68)";
   ctx.beginPath();
-  ctx.roundRect(22, H - 30, W - 44, 22, 6);
+  ctx.roundRect(18, H - 30, W - 36, 22, 6);
   ctx.fill();
   ctx.fillStyle = "rgba(226, 242, 240, 0.9)";
   ctx.font = "500 10.5px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("Level 1: Click bells or press 1–5 to match the chord", W / 2, H - 19);
+  ctx.fillText(LEVELS[currentLevelIndex].hint, W / 2, H - 19);
 }
 
 function drawOverlay(title, subtitle, hint) {
