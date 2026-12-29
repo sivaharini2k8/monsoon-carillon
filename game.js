@@ -1,116 +1,207 @@
 const canvas = document.getElementById("game-canvas");
 const ctx = canvas.getContext("2d");
 
-const WIDTH = canvas.width;
-const HEIGHT = canvas.height;
+const W = canvas.width;  // 360
+const H = canvas.height; // 600
 
-// Game states
-const GAME_STATES = Object.freeze({
-  MENU: "Menu",
-  PLAYING: "Playing",
-  PAUSED: "Paused",
-  WIN: "Win",
-  LOSE: "Lose",
+// 6 stepped hillside paddy terraces (top -> bottom)
+const TERRACES = [
+  { y: 165, h: 48, padX: 52, bundH: 11, waterColor: "#2d5a4c", grassTop: "#4f8c4a", grassWall: "#2e542f", sluiceX: 195 },
+  { y: 224, h: 52, padX: 38, bundH: 12, waterColor: "#275447", grassTop: "#488443", grassWall: "#2a4e2c", sluiceX: 118 },
+  { y: 288, h: 56, padX: 26, bundH: 13, waterColor: "#234d42", grassTop: "#417a3d", grassWall: "#264728", sluiceX: 245 },
+  { y: 357, h: 60, padX: 16, bundH: 14, waterColor: "#1f473e", grassTop: "#3b7037", grassWall: "#224024", sluiceX: 148 },
+  { y: 431, h: 64, padX: 8,  bundH: 15, waterColor: "#1c4039", grassTop: "#356632", grassWall: "#1e3920", sluiceX: 220 },
+  { y: 510, h: 72, padX: 2,  bundH: 18, waterColor: "#183933", grassTop: "#2f5c2d", grassWall: "#1a321c", sluiceX: 180 },
+];
+
+// Clouds
+const clouds = [
+  { x: 40,  y: 42,  r: 34, speed: 6  },
+  { x: 165, y: 30,  r: 42, speed: 4.5 },
+  { x: 290, y: 52,  r: 36, speed: 5.5 },
+  { x: 105, y: 78,  r: 28, speed: 7  },
+  { x: 240, y: 82,  r: 30, speed: 6.2 },
+];
+
+// Raindrops
+const raindrops = Array.from({ length: 95 }, () => ({
+  x: Math.random() * W,
+  y: Math.random() * H,
+  len: 10 + Math.random() * 14,
+  speed: 260 + Math.random() * 140,
+  alpha: 0.18 + Math.random() * 0.25,
+}));
+
+// Ripples on terrace water
+const ripples = [];
+for (let i = 0; i < TERRACES.length; i++) {
+  const t = TERRACES[i];
+  for (let r = 0; r < 3; r++) {
+    ripples.push({
+      terrace: i,
+      x: t.padX + 20 + Math.random() * (W - t.padX * 2 - 40),
+      y: t.y + 8 + Math.random() * (t.h - 16),
+      phase: Math.random() * Math.PI * 2,
+      speed: 1.4 + Math.random() * 0.8,
+      maxR: 6 + Math.random() * 6,
+    });
+  }
+}
+
+// Rice stalks per terrace
+const riceClusters = TERRACES.map((t) => {
+  const clusters = [];
+  const left = t.padX + 12;
+  const right = W - t.padX - 12;
+  const rows = 2;
+  for (let row = 0; row < rows; row++) {
+    const count = Math.floor((right - left) / 22);
+    for (let c = 0; c < count; c++) {
+      const cx = left + c * 22 + (row % 2) * 10 + (Math.random() * 6 - 3);
+      // Avoid placing stalks right inside the sluice channel
+      if (Math.abs(cx - t.sluiceX) < 16) continue;
+      const cy = t.y + 12 + row * (t.h * 0.42) + (Math.random() * 4 - 2);
+      clusters.push({
+        x: cx,
+        y: cy,
+        h: 10 + Math.random() * 7,
+        swayOffset: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+  return clusters;
 });
 
-let gameState = GAME_STATES.MENU;
-let selectedBellIndex = 0;
+const GAME_STATES = {
+  MENU: "menu",
+  PLAYING: "playing",
+  PAUSED: "paused",
+  WIN: "win",
+  LOSE: "lose",
+};
 
-// Required harmonic chord in zigzag order across the paddy terraces
-const REQUIRED_COMBINATION = [0, 1, 2, 3, 4, 5]; // C5 -> D5 -> E5 -> G5 -> A5 -> C6
-let combinationProgress = 0;
-let comboFeedbackTimer = 0;
-let comboFeedbackText = "";
-let winDelayTimer = 0;
+let currentState = GAME_STATES.MENU;
 
-function resetPuzzle() {
-  combinationProgress = 0;
-  comboFeedbackTimer = 0;
-  comboFeedbackText = "";
-  winDelayTimer = 0;
-  for (const t of terraces) {
-    t.gateUnlocked = false;
-    t.gateOpen = 0;
+// Harmonic chord acoustic gates
+const ACOUSTIC_GATES = [
+  { name: "Gate 1", chord: ["1", "3", "4"], terraces: [0, 1] },
+  { name: "Gate 2", chord: ["2", "4", "5"], terraces: [2, 3] },
+  { name: "Gate 3", chord: ["3", "4", "6"], terraces: [4, 5] },
+];
+
+let currentGateIndex = 0;
+let matchedNotes = new Set();
+let wrongFlash = 0;
+let gateUnlockFlash = 0;
+const gateOpenProgress = TERRACES.map(() => 0); // 0 = closed, 1 = open
+
+// Rotating puzzle rings connected to the 3 acoustic gates
+const ringAngles = [0.8, -1.3, 2.1];
+const ringTargetAngles = [0.8, -1.3, 2.1];
+
+function resetGates() {
+  currentGateIndex = 0;
+  matchedNotes.clear();
+  wrongFlash = 0;
+  gateUnlockFlash = 0;
+  for (let i = 0; i < gateOpenProgress.length; i++) {
+    gateOpenProgress[i] = 0;
+  }
+  ringAngles[0] = 0.8;
+  ringAngles[1] = -1.3;
+  ringAngles[2] = 2.1;
+  ringTargetAngles[0] = 0.8;
+  ringTargetAngles[1] = -1.3;
+  ringTargetAngles[2] = 2.1;
+}
+
+function isTerraceGateLocked(terraceIndex) {
+  for (let g = currentGateIndex; g < ACOUSTIC_GATES.length; g++) {
+    if (ACOUSTIC_GATES[g].terraces.includes(terraceIndex)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function checkChordHit(note) {
+  if (currentState !== GAME_STATES.PLAYING) return;
+  if (currentGateIndex >= ACOUSTIC_GATES.length) return;
+
+  const gate = ACOUSTIC_GATES[currentGateIndex];
+  if (gate.chord.includes(note)) {
+    matchedNotes.add(note);
+    // Nudge the active puzzle ring toward alignment
+    ringTargetAngles[currentGateIndex] *= 0.45;
+    // Check if the full harmonic chord is struck
+    if (matchedNotes.size === gate.chord.length) {
+      ringTargetAngles[currentGateIndex] = 0;
+      gateUnlockFlash = 1.0;
+      matchedNotes.clear();
+      currentGateIndex += 1;
+      if (currentGateIndex >= ACOUSTIC_GATES.length) {
+        setTimeout(() => {
+          if (currentState === GAME_STATES.PLAYING) {
+            setState(GAME_STATES.WIN);
+          }
+        }, 450);
+      }
+    }
+  } else {
+    wrongFlash = 0.8;
+    matchedNotes.clear();
   }
 }
 
 function setState(nextState) {
   if (!Object.values(GAME_STATES).includes(nextState)) return;
-  if (gameState === nextState) return;
+  if (currentState === nextState) return;
   if (
     nextState === GAME_STATES.PLAYING &&
-    (gameState === GAME_STATES.MENU ||
-      gameState === GAME_STATES.WIN ||
-      gameState === GAME_STATES.LOSE)
+    (currentState === GAME_STATES.MENU ||
+      currentState === GAME_STATES.WIN ||
+      currentState === GAME_STATES.LOSE)
   ) {
-    resetPuzzle();
+    resetGates();
   }
-  gameState = nextState;
+  currentState = nextState;
 }
 
-// Keyboard state-switching & bell controls
-window.addEventListener("keydown", (e) => {
-  const key = e.key.toLowerCase();
+// 6 tuned carillon bells mounted on the paddy terraces (pentatonic scale)
+const BELL_NOTES = [
+  { note: "1", freq: 523.25 },
+  { note: "2", freq: 587.33 },
+  { note: "3", freq: 659.25 },
+  { note: "4", freq: 783.99 },
+  { note: "5", freq: 880.00 },
+  { note: "6", freq: 1046.50 },
+];
 
-  if (gameState === GAME_STATES.MENU && (key === "enter" || key === " ")) {
-    e.preventDefault();
-    setState(GAME_STATES.PLAYING);
-  } else if (gameState === GAME_STATES.PLAYING) {
-    if (key === "p" || key === "escape") {
-      setState(GAME_STATES.PAUSED);
-    } else if (key === "w") {
-      setState(GAME_STATES.WIN);
-    } else if (key === "l") {
-      setState(GAME_STATES.LOSE);
-    } else if (key >= "1" && key <= "6") {
-      const idx = Number(key) - 1;
-      if (bells[idx]) {
-        selectedBellIndex = idx;
-        ringBell(bells[idx]);
-      }
-    } else if (key === "arrowleft" || key === "arrowup" || key === "a") {
-      e.preventDefault();
-      selectedBellIndex = (selectedBellIndex - 1 + bells.length) % bells.length;
-    } else if (key === "arrowright" || key === "arrowdown" || key === "d") {
-      e.preventDefault();
-      selectedBellIndex = (selectedBellIndex + 1) % bells.length;
-    } else if (key === " " || key === "enter") {
-      e.preventDefault();
-      if (bells[selectedBellIndex]) {
-        ringBell(bells[selectedBellIndex]);
-      }
-    }
-  } else if (gameState === GAME_STATES.PAUSED) {
-    if (key === "p" || key === "escape" || key === "enter" || key === " ") {
-      e.preventDefault();
-      setState(GAME_STATES.PLAYING);
-    }
-  } else if (gameState === GAME_STATES.WIN || gameState === GAME_STATES.LOSE) {
-    if (key === "enter" || key === " " || key === "r") {
-      e.preventDefault();
-      setState(GAME_STATES.MENU);
-    }
-  }
+const bells = TERRACES.map((tr, i) => {
+  // Place each bell clearly on the wider side away from the sluice channel
+  // Keep C6 (index 5) explicitly on the right side
+  const leftClear = tr.sluiceX - tr.padX;
+  const rightClear = (W - tr.padX) - tr.sluiceX;
+  const placeRight = i === 5 || rightClear > leftClear;
+  const x = placeRight
+    ? tr.sluiceX + Math.max(38, rightClear * 0.55)
+    : tr.padX + Math.max(38, leftClear * 0.45);
+  const y = tr.y + tr.h * 0.48;
+  return {
+    index: i,
+    x,
+    y,
+    r: 13,
+    note: BELL_NOTES[i].note,
+    freq: BELL_NOTES[i].freq,
+    swing: 0,
+    swingVel: 0,
+    glow: 0,
+    ringTime: -10,
+  };
 });
 
-// Interactive tuned carillon bells mounted across the paddy terraces
-const bells = [
-  { id: 0, note: "1", freq: 523.25, terraceIndex: 0, x: 74,  color: "#e6b85c", glow: "rgba(246, 208, 120, 0.7)" },
-  { id: 1, note: "2", freq: 587.33, terraceIndex: 0, x: 268, color: "#dfb052", glow: "rgba(240, 200, 112, 0.7)" },
-  { id: 2, note: "3", freq: 659.25, terraceIndex: 1, x: 86,  color: "#d9a94c", glow: "rgba(235, 196, 108, 0.7)" },
-  { id: 3, note: "4", freq: 783.99, terraceIndex: 2, x: 274, color: "#e8c26d", glow: "rgba(248, 214, 130, 0.7)" },
-  { id: 4, note: "5", freq: 880.0,  terraceIndex: 3, x: 96,  color: "#e0b558", glow: "rgba(242, 204, 118, 0.7)" },
-  { id: 5, note: "6", freq: 1046.5, terraceIndex: 4, x: 268, color: "#f0cb78", glow: "rgba(255, 226, 146, 0.75)" },
-].map((b) => ({
-  ...b,
-  y: 0, // computed from terrace position below
-  radius: 17,
-  ring: 0, // 0..1 animation intensity
-  swing: 0,
-  hovered: false,
-}));
-
-// Simple Web Audio API chime synthesizer for tuned bells
+let selectedBellIndex = 0;
 let audioCtx = null;
 
 function playBellTone(freq) {
@@ -124,733 +215,750 @@ function playBellTone(freq) {
       audioCtx.resume();
     }
     const now = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const overtone = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    const overtoneGain = audioCtx.createGain();
 
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, now);
+    // Fundamental tone
+    const osc1 = audioCtx.createOscillator();
+    const gain1 = audioCtx.createGain();
+    osc1.type = "sine";
+    osc1.frequency.setValueAtTime(freq, now);
+    gain1.gain.setValueAtTime(0.001, now);
+    gain1.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
+    gain1.gain.exponentialRampToValueAtTime(0.0008, now + 1.6);
+    osc1.connect(gain1).connect(audioCtx.destination);
+    osc1.start(now);
+    osc1.stop(now + 1.65);
 
-    overtone.type = "triangle";
-    overtone.frequency.setValueAtTime(freq * 2.0, now);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.28, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.4);
-
-    overtoneGain.gain.setValueAtTime(0.001, now);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
-    overtoneGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.65);
-
-    osc.connect(gain);
-    overtone.connect(overtoneGain);
-    overtoneGain.connect(gain);
-    gain.connect(audioCtx.destination);
-
-    osc.start(now);
-    overtone.start(now);
-    osc.stop(now + 1.45);
-    overtone.stop(now + 0.7);
+    // Subtle bell overtone
+    const osc2 = audioCtx.createOscillator();
+    const gain2 = audioCtx.createGain();
+    osc2.type = "triangle";
+    osc2.frequency.setValueAtTime(freq * 2.0, now);
+    gain2.gain.setValueAtTime(0.001, now);
+    gain2.gain.exponentialRampToValueAtTime(0.06, now + 0.01);
+    gain2.gain.exponentialRampToValueAtTime(0.0005, now + 0.75);
+    osc2.connect(gain2).connect(audioCtx.destination);
+    osc2.start(now);
+    osc2.stop(now + 0.8);
   } catch {
-    // Ignore audio errors if blocked by browser autoplay policy
+    // Ignore audio errors if blocked by browser policy
   }
-}
-
-function getCanvasCoords(e) {
-  const rect = canvas.getBoundingClientRect();
-  return {
-    x: ((e.clientX - rect.left) / rect.width) * WIDTH,
-    y: ((e.clientY - rect.top) / rect.height) * HEIGHT,
-  };
-}
-
-function getBellAt(x, y) {
-  for (const bell of bells) {
-    const dx = x - bell.x;
-    const dy = y - bell.y;
-    if (Math.hypot(dx, dy) <= bell.radius + 8) {
-      return bell;
-    }
-  }
-  return null;
 }
 
 function ringBell(bell) {
-  bell.ring = 1;
-  bell.swing = 1;
+  bell.swingVel = 9.5;
+  bell.glow = 1;
+  bell.ringTime = elapsed;
   playBellTone(bell.freq);
-
-  if (gameState !== GAME_STATES.PLAYING) return;
-
-  const expectedId = REQUIRED_COMBINATION[combinationProgress];
-  if (bell.id === expectedId) {
-    combinationProgress++;
-    const gateIndex = Math.min(terraces.length - 1, bell.terraceIndex);
-    if (terraces[gateIndex]) {
-      terraces[gateIndex].gateUnlocked = true;
-    }
-    comboFeedbackText = `${bell.note} matched! (${combinationProgress}/${REQUIRED_COMBINATION.length})`;
-    comboFeedbackTimer = 1.6;
-
-    if (combinationProgress >= REQUIRED_COMBINATION.length) {
-      for (const t of terraces) t.gateUnlocked = true;
-      comboFeedbackText = "Harmonic Chord Unlocked!";
-      comboFeedbackTimer = 2.0;
-      winDelayTimer = 0.85;
-    }
-  } else {
-    // Allow starting over immediately if player hits the first bell
-    resetPuzzle();
-    if (bell.id === REQUIRED_COMBINATION[0]) {
-      combinationProgress = 1;
-      if (terraces[0]) terraces[0].gateUnlocked = true;
-      comboFeedbackText = `${bell.note} matched! (1/${REQUIRED_COMBINATION.length})`;
-      comboFeedbackTimer = 1.6;
-    } else {
-      comboFeedbackText = `Wrong bell — start with ${bells[REQUIRED_COMBINATION[0]].note}`;
-      comboFeedbackTimer = 1.8;
-    }
-  }
+  checkChordHit(bell.note);
 }
 
-canvas.addEventListener("mousemove", (e) => {
-  if (gameState !== GAME_STATES.PLAYING) {
-    bells.forEach((b) => (b.hovered = false));
-    canvas.style.cursor = "pointer";
-    return;
+let lastTime = 0;
+let elapsed = 0;
+
+function drawSky(t) {
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, 195);
+  skyGrad.addColorStop(0, "#1d2f3c");
+  skyGrad.addColorStop(0.5, "#324c58");
+  skyGrad.addColorStop(1, "#6b8888");
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, W, 200);
+
+  // Subtle distant monsoon mist/lightning shimmer
+  const flash = Math.pow(Math.max(0, Math.sin(t * 0.37) * Math.sin(t * 1.13)), 18);
+  if (flash > 0.01) {
+    ctx.fillStyle = `rgba(210, 232, 240, ${flash * 0.25})`;
+    ctx.fillRect(0, 0, W, 190);
   }
-  const { x, y } = getCanvasCoords(e);
-  const hit = getBellAt(x, y);
-  bells.forEach((b) => (b.hovered = b === hit));
-  if (hit) {
-    selectedBellIndex = hit.id;
-  }
-  canvas.style.cursor = hit ? "pointer" : "default";
-});
-
-// Basic click/tap state-switching & bell interaction
-canvas.addEventListener("click", (e) => {
-  if (gameState === GAME_STATES.MENU || gameState === GAME_STATES.PAUSED) {
-    setState(GAME_STATES.PLAYING);
-  } else if (gameState === GAME_STATES.WIN || gameState === GAME_STATES.LOSE) {
-    setState(GAME_STATES.MENU);
-  } else if (gameState === GAME_STATES.PLAYING) {
-    const { x, y } = getCanvasCoords(e);
-    const bell = getBellAt(x, y);
-    if (bell) {
-      selectedBellIndex = bell.id;
-      ringBell(bell);
-    }
-  }
-});
-
-// Animated raindrops
-const raindrops = Array.from({ length: 90 }, () => ({
-  x: Math.random() * WIDTH,
-  y: Math.random() * HEIGHT,
-  len: 10 + Math.random() * 14,
-  speed: 260 + Math.random() * 160,
-  alpha: 0.18 + Math.random() * 0.25,
-}));
-
-// Splash ripples on flooded terraces
-const ripples = Array.from({ length: 14 }, () => ({
-  x: 30 + Math.random() * (WIDTH - 60),
-  y: 230 + Math.random() * (HEIGHT - 250),
-  radius: Math.random() * 10,
-  maxRadius: 8 + Math.random() * 8,
-  speed: 14 + Math.random() * 10,
-}));
-
-// Drifting monsoon clouds
-const clouds = [
-  { x: 40, y: 42, scale: 1.0, speed: 6, color: "rgba(44, 58, 71, 0.75)" },
-  { x: 220, y: 60, scale: 1.25, speed: 4.5, color: "rgba(37, 49, 61, 0.8)" },
-  { x: 130, y: 26, scale: 0.85, speed: 7.5, color: "rgba(58, 74, 88, 0.7)" },
-  { x: 300, y: 34, scale: 0.9, speed: 5.5, color: "rgba(49, 64, 78, 0.75)" },
-];
-
-// Paddy terrace definitions (top to bottom)
-const terraces = [
-  {
-    y: 215,
-    h: 58,
-    curve: -14,
-    waterTop: "#4d7f7a",
-    waterBot: "#3a6964",
-    bundTop: "#5c8c42",
-    bundSide: "#3d6129",
-    sluiceX: 118,
-    sluiceW: 26,
-  },
-  {
-    y: 278,
-    h: 68,
-    curve: 16,
-    waterTop: "#457870",
-    waterBot: "#325e57",
-    bundTop: "#538239",
-    bundSide: "#365724",
-    sluiceX: 222,
-    sluiceW: 30,
-  },
-  {
-    y: 352,
-    h: 76,
-    curve: -18,
-    waterTop: "#3e7066",
-    waterBot: "#2c544d",
-    bundTop: "#4b7832",
-    bundSide: "#2f4d1f",
-    sluiceX: 146,
-    sluiceW: 32,
-  },
-  {
-    y: 434,
-    h: 84,
-    curve: 18,
-    waterTop: "#38685d",
-    waterBot: "#264b43",
-    bundTop: "#436e2c",
-    bundSide: "#29451b",
-    sluiceX: 204,
-    sluiceW: 36,
-  },
-  {
-    y: 524,
-    h: 76,
-    curve: -12,
-    waterTop: "#315e54",
-    waterBot: "#204039",
-    bundTop: "#3b6326",
-    bundSide: "#223b16",
-    sluiceX: 165,
-    sluiceW: 38,
-  },
-];
-
-// Assign bell vertical positions based on their paddy terrace
-for (const bell of bells) {
-  const t = terraces[bell.terraceIndex];
-  if (t) {
-    bell.y = t.y + t.h * 0.42;
-  }
-}
-
-// Rice sprout tufts positioned across each terrace
-const sprouts = terraces.flatMap((t, idx) => {
-  const list = [];
-  const count = 12 + idx * 3;
-  for (let i = 0; i < count; i++) {
-    const x = 18 + (i / (count - 1)) * (WIDTH - 36) + (Math.sin(i * 7 + idx) * 6);
-    if (Math.abs(x - (t.sluiceX + t.sluiceW / 2)) < t.sluiceW * 0.9) continue;
-    const rowOffset = (i % 2 === 0 ? 0.34 : 0.66) * t.h;
-    list.push({
-      x,
-      y: t.y + rowOffset + Math.sin(i * 3 + idx) * 4,
-      h: 7 + (idx * 1.1) + (i % 3) * 1.5,
-      phase: i * 0.7 + idx * 1.3,
-    });
-  }
-  return list;
-});
-
-function drawSkyAndClouds(time) {
-  const sky = ctx.createLinearGradient(0, 0, 0, 240);
-  sky.addColorStop(0, "#1f2b38");
-  sky.addColorStop(0.55, "#334756");
-  sky.addColorStop(1, "#5c757e");
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, WIDTH, 250);
-
-  // Soft monsoon mist glow near the horizon
-  const mist = ctx.createLinearGradient(0, 145, 0, 235);
-  mist.addColorStop(0, "rgba(180, 205, 205, 0)");
-  mist.addColorStop(1, "rgba(180, 205, 205, 0.28)");
-  ctx.fillStyle = mist;
-  ctx.fillRect(0, 145, WIDTH, 95);
 
   // Drifting clouds
   for (const c of clouds) {
-    const cx = ((c.x + time * c.speed) % (WIDTH + 160)) - 80;
-    ctx.save();
-    ctx.translate(cx, c.y);
-    ctx.scale(c.scale, c.scale);
-    ctx.fillStyle = c.color;
+    const x = ((c.x + t * c.speed) % (W + 120)) - 60;
+    ctx.fillStyle = "rgba(42, 62, 74, 0.7)";
     ctx.beginPath();
-    ctx.arc(0, 0, 26, 0, Math.PI * 2);
-    ctx.arc(24, -8, 30, 0, Math.PI * 2);
-    ctx.arc(54, 0, 24, 0, Math.PI * 2);
-    ctx.arc(28, 8, 22, 0, Math.PI * 2);
+    ctx.arc(x, c.y, c.r, 0, Math.PI * 2);
+    ctx.arc(x + c.r * 0.75, c.y + 4, c.r * 0.72, 0, Math.PI * 2);
+    ctx.arc(x - c.r * 0.7, c.y + 6, c.r * 0.65, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
 }
 
 function drawDistantHills() {
-  // Far misty hill
-  ctx.fillStyle = "#3f5856";
+  // Far misty ridge
+  ctx.fillStyle = "#3a5756";
   ctx.beginPath();
-  ctx.moveTo(0, 195);
-  ctx.quadraticCurveTo(95, 118, 195, 165);
-  ctx.quadraticCurveTo(285, 125, WIDTH, 178);
-  ctx.lineTo(WIDTH, 240);
-  ctx.lineTo(0, 240);
+  ctx.moveTo(0, 175);
+  ctx.quadraticCurveTo(85, 110, 180, 138);
+  ctx.quadraticCurveTo(275, 162, 360, 108);
+  ctx.lineTo(360, 220);
+  ctx.lineTo(0, 220);
   ctx.closePath();
   ctx.fill();
 
-  // Mid hill
-  ctx.fillStyle = "#355342";
+  // Nearer hillside backdrop
+  ctx.fillStyle = "#2b4a3e";
   ctx.beginPath();
-  ctx.moveTo(0, 210);
-  ctx.quadraticCurveTo(120, 152, 235, 192);
-  ctx.quadraticCurveTo(310, 164, WIDTH, 198);
-  ctx.lineTo(WIDTH, 245);
-  ctx.lineTo(0, 245);
-  ctx.closePath();
-  ctx.fill();
-
-  // Near green hillside base
-  ctx.fillStyle = "#2f572e";
-  ctx.beginPath();
-  ctx.moveTo(0, 218);
-  ctx.quadraticCurveTo(180, 195, WIDTH, 214);
-  ctx.lineTo(WIDTH, HEIGHT);
-  ctx.lineTo(0, HEIGHT);
+  ctx.moveTo(0, 185);
+  ctx.quadraticCurveTo(95, 142, 190, 152);
+  ctx.quadraticCurveTo(290, 160, 360, 135);
+  ctx.lineTo(360, H);
+  ctx.lineTo(0, H);
   ctx.closePath();
   ctx.fill();
 }
 
-function drawTerrace(t, time) {
-  const { y, h, curve, waterTop, waterBot, bundTop, bundSide } = t;
+function drawTerraces(t) {
+  for (let i = 0; i < TERRACES.length; i++) {
+    const tr = TERRACES[i];
+    const left = tr.padX;
+    const width = W - tr.padX * 2;
+    const curve = 10;
 
-  // Bund outer drop (grassy embankment wall)
-  ctx.fillStyle = bundSide;
-  ctx.beginPath();
-  ctx.moveTo(0, y + h);
-  ctx.quadraticCurveTo(WIDTH / 2, y + h + curve, WIDTH, y + h);
-  ctx.lineTo(WIDTH, y + h + 18);
-  ctx.lineTo(0, y + h + 18);
-  ctx.closePath();
-  ctx.fill();
+    // 1. Water bed of the terrace
+    const wGrad = ctx.createLinearGradient(0, tr.y, 0, tr.y + tr.h);
+    wGrad.addColorStop(0, "#4f7d78");
+    wGrad.addColorStop(0.35, tr.waterColor);
+    wGrad.addColorStop(1, "#16332c");
 
-  // Flooded paddy water surface
-  const wGrad = ctx.createLinearGradient(0, y, 0, y + h);
-  wGrad.addColorStop(0, waterTop);
-  wGrad.addColorStop(1, waterBot);
-  ctx.fillStyle = wGrad;
-  ctx.beginPath();
-  ctx.moveTo(0, y);
-  ctx.quadraticCurveTo(WIDTH / 2, y + curve * 0.6, WIDTH, y);
-  ctx.lineTo(WIDTH, y + h);
-  ctx.quadraticCurveTo(WIDTH / 2, y + h + curve, 0, y + h);
-  ctx.closePath();
-  ctx.fill();
-
-  // Subtle flowing water sheen lines
-  ctx.save();
-  ctx.strokeStyle = "rgba(195, 232, 224, 0.16)";
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < 3; i++) {
-    const lineY = y + 14 + i * (h * 0.28);
-    const offset = ((time * (18 + i * 6) + i * 47) % (WIDTH + 60)) - 30;
+    ctx.fillStyle = wGrad;
     ctx.beginPath();
-    ctx.moveTo(offset, lineY);
-    ctx.lineTo(offset + 34, lineY + 1);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Top grass bund rim
-  ctx.strokeStyle = bundTop;
-  ctx.lineWidth = 7;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(-4, y);
-  ctx.quadraticCurveTo(WIDTH / 2, y + curve * 0.6, WIDTH + 4, y);
-  ctx.stroke();
-
-  // Highlight along bund rim
-  ctx.strokeStyle = "rgba(164, 214, 118, 0.45)";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-4, y - 2);
-  ctx.quadraticCurveTo(WIDTH / 2, y + curve * 0.6 - 2, WIDTH + 4, y - 2);
-  ctx.stroke();
-}
-
-function drawSluiceChannel(t, nextT, time) {
-  const sx = t.sluiceX;
-  const sw = t.sluiceW;
-  const sy = t.y + 4;
-  const sh = t.h - 4;
-
-  // Channel walls (wet stone)
-  ctx.fillStyle = "#3a4442";
-  ctx.fillRect(sx - 5, sy, sw + 10, sh + 12);
-
-  // Flowing water inside the channel
-  const chGrad = ctx.createLinearGradient(sx, sy, sx, sy + sh + 12);
-  chGrad.addColorStop(0, "#62a6a0");
-  chGrad.addColorStop(1, "#3f7d78");
-  ctx.fillStyle = chGrad;
-  ctx.fillRect(sx, sy, sw, sh + 12);
-
-  // Animated flow streaks inside sluice channel
-  ctx.strokeStyle = "rgba(218, 247, 242, 0.55)";
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 3; i++) {
-    const lx = sx + 5 + i * ((sw - 10) / 2);
-    const shift = (time * 48 + i * 19) % (sh + 6);
-    ctx.beginPath();
-    ctx.moveTo(lx, sy + shift);
-    ctx.lineTo(lx, Math.min(sy + sh + 10, sy + shift + 12));
-    ctx.stroke();
-  }
-
-  // Animated acoustic sluice gate (slides open & glows when unlocked)
-  const openAmt = t.gateOpen || 0;
-  const halfW = sw / 2 + 2;
-  const slide = openAmt * (sw * 0.55);
-
-  // Left gate leaf
-  ctx.fillStyle = "#5c4028";
-  ctx.fillRect(sx - 4 - slide, sy - 3, halfW + 2, 7);
-  ctx.fillStyle = "#7a5838";
-  ctx.fillRect(sx - 3 - slide, sy - 3, halfW + 1, 2);
-
-  // Right gate leaf
-  ctx.fillStyle = "#5c4028";
-  ctx.fillRect(sx + sw / 2 + slide, sy - 3, halfW + 2, 7);
-  ctx.fillStyle = "#7a5838";
-  ctx.fillRect(sx + sw / 2 + slide, sy - 3, halfW + 1, 2);
-
-  // Glowing acoustic wave along the opening gap
-  if (openAmt > 0.05) {
-    ctx.strokeStyle = `rgba(170, 255, 240, ${(0.25 + openAmt * 0.65).toFixed(3)})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(sx + sw / 2 - slide + 2, sy);
-    ctx.lineTo(sx + sw / 2 + slide - 2, sy);
-    ctx.stroke();
-
-    ctx.fillStyle = `rgba(130, 240, 224, ${(openAmt * 0.45).toFixed(3)})`;
-    ctx.fillRect(sx - 6, sy - 5, 3, 12);
-    ctx.fillRect(sx + sw + 3, sy - 5, 3, 12);
-  }
-
-  // Spillway cascade into the next terrace
-  if (nextT) {
-    const fallY = t.y + t.h;
-    const fallH = nextT.y - fallY + 12;
-    const fallGrad = ctx.createLinearGradient(sx, fallY, sx, fallY + fallH);
-    fallGrad.addColorStop(0, "rgba(170, 230, 224, 0.8)");
-    fallGrad.addColorStop(1, "rgba(110, 190, 184, 0.25)");
-    ctx.fillStyle = fallGrad;
-    ctx.fillRect(sx + 2, fallY, sw - 4, fallH);
-
-    // Animated foam streaks at the cascade bottom
-    ctx.fillStyle = "rgba(230, 250, 248, 0.55)";
-    const foamPulse = Math.sin(time * 8 + sx) * 2;
-    ctx.beginPath();
-    ctx.ellipse(sx + sw / 2, nextT.y + 8, sw * 0.65 + foamPulse, 4, 0, 0, Math.PI * 2);
+    ctx.moveTo(left, tr.y + curve);
+    ctx.quadraticCurveTo(W / 2, tr.y - curve * 0.5, left + width, tr.y + curve);
+    ctx.lineTo(left + width, tr.y + tr.h);
+    ctx.quadraticCurveTo(W / 2, tr.y + tr.h + curve, left, tr.y + tr.h);
+    ctx.closePath();
     ctx.fill();
-  }
-}
 
-function drawZigzagPath() {
-  if (gameState !== GAME_STATES.PLAYING) return;
-  ctx.save();
-  ctx.lineWidth = 2;
-  ctx.setLineDash([5, 5]);
-  for (let i = 0; i < REQUIRED_COMBINATION.length - 1; i++) {
-    const a = bells[REQUIRED_COMBINATION[i]];
-    const b = bells[REQUIRED_COMBINATION[i + 1]];
-    if (!a || !b) continue;
-    ctx.strokeStyle =
-      i < combinationProgress - 1
-        ? "rgba(154, 240, 210, 0.85)"
-        : "rgba(255, 229, 143, 0.35)";
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  ctx.restore();
-}
+    // Subtle shimmer band on water
+    const shimmerAlpha = 0.08 + 0.04 * Math.sin(t * 1.8 + i);
+    ctx.fillStyle = `rgba(180, 220, 215, ${shimmerAlpha})`;
+    ctx.fillRect(left + 14, tr.y + 8, width - 28, 3);
 
-function drawBells(dt, time) {
-  for (const bell of bells) {
-    if (bell.ring > 0) {
-      bell.ring = Math.max(0, bell.ring - dt * 1.15);
-    }
-    if (bell.swing > 0) {
-      bell.swing = Math.max(0, bell.swing - dt * 1.6);
-    }
-
-    const angle = Math.sin(time * 22 + bell.id) * 0.22 * bell.swing;
-
-    ctx.save();
-    // Bamboo/timber post & crossbeam behind the bell
-    ctx.strokeStyle = "#4d3622";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(bell.x - 18, bell.y + 24);
-    ctx.lineTo(bell.x - 18, bell.y - 24);
-    ctx.lineTo(bell.x + 18, bell.y - 24);
-    ctx.lineTo(bell.x + 18, bell.y + 24);
-    ctx.stroke();
-
-    const isSelected = gameState === GAME_STATES.PLAYING && bell.id === selectedBellIndex;
-
-    // Expanding sound wave ring when rung
-    if (bell.ring > 0) {
-      const waveR = bell.radius + (1 - bell.ring) * 34;
-      ctx.strokeStyle = `rgba(255, 224, 130, ${(bell.ring * 0.85).toFixed(3)})`;
-      ctx.lineWidth = 2.5;
+    // 2. Rain ripples on this terrace
+    for (const rp of ripples) {
+      if (rp.terrace !== i) continue;
+      const p = ((t * rp.speed + rp.phase) % 1);
+      const radius = 1.5 + p * rp.maxR;
+      const alpha = (1 - p) * 0.35;
+      ctx.strokeStyle = `rgba(200, 235, 230, ${alpha})`;
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(bell.x, bell.y, waveR, 0, Math.PI * 2);
+      ctx.ellipse(rp.x, rp.y, radius * 1.6, radius * 0.65, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // Subtle hover/selected/active halo
-    if (bell.hovered || isSelected || bell.ring > 0.1) {
-      const haloGrad = ctx.createRadialGradient(bell.x, bell.y, 4, bell.x, bell.y, 32);
-      haloGrad.addColorStop(0, bell.glow);
-      haloGrad.addColorStop(1, "rgba(255, 220, 130, 0)");
-      ctx.fillStyle = haloGrad;
+    // 3. Swaying rice stalks
+    ctx.strokeStyle = "#68b058";
+    ctx.lineWidth = 1.3;
+    for (const s of riceClusters[i]) {
+      const sway = Math.sin(t * 2.2 + s.swayOffset) * 2.5 + 1.2;
       ctx.beginPath();
-      ctx.arc(bell.x, bell.y, 32, 0, Math.PI * 2);
+      ctx.moveTo(s.x, s.y);
+      ctx.quadraticCurveTo(s.x + sway * 0.5, s.y - s.h * 0.6, s.x + sway, s.y - s.h);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#87cc6c";
+      ctx.beginPath();
+      ctx.moveTo(s.x + 2, s.y);
+      ctx.quadraticCurveTo(s.x + 2 + sway * 0.6, s.y - s.h * 0.5, s.x + 4 + sway, s.y - s.h * 0.85);
+      ctx.stroke();
+      ctx.strokeStyle = "#68b058";
+    }
+
+    // 4. Retaining bund / grass wall along the front edge
+    ctx.fillStyle = tr.grassWall;
+    ctx.beginPath();
+    ctx.moveTo(left, tr.y + tr.h - 2);
+    ctx.quadraticCurveTo(W / 2, tr.y + tr.h + curve - 2, left + width, tr.y + tr.h - 2);
+    ctx.lineTo(left + width, tr.y + tr.h + tr.bundH);
+    ctx.quadraticCurveTo(W / 2, tr.y + tr.h + tr.bundH + curve, left, tr.y + tr.h + tr.bundH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lush moss/grass lip on top of the bund
+    ctx.strokeStyle = tr.grassTop;
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(left + 2, tr.y + tr.h);
+    ctx.quadraticCurveTo(W / 2, tr.y + tr.h + curve, left + width - 2, tr.y + tr.h);
+    ctx.stroke();
+
+    // 5. Sluice channel carved through the bund with flowing water
+    drawSluice(tr, i, t);
+
+    // 6. Interactive tuned bell on this terrace
+    drawBell(bells[i], t);
+  }
+}
+
+function drawBell(bell, t) {
+  const bx = bell.x;
+  const by = bell.y;
+  const isSelected = currentState === GAME_STATES.PLAYING && bell.index === selectedBellIndex;
+
+  // Selection highlight ring
+  if (isSelected) {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 5);
+    ctx.strokeStyle = `rgba(170, 245, 240, ${0.65 + pulse * 0.35})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(bx, by + 1, 22 + pulse * 2.5, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Expanding soundwave ring when rung
+  const age = t - bell.ringTime;
+  if (age >= 0 && age < 1.1) {
+    const p = age / 1.1;
+    const rad = 14 + p * 34;
+    ctx.strokeStyle = `rgba(255, 226, 138, ${(1 - p) * 0.75})`;
+    ctx.lineWidth = 2 * (1 - p) + 0.6;
+    ctx.beginPath();
+    ctx.arc(bx, by, rad, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Bamboo/wooden bell frame stand
+  ctx.strokeStyle = "#5c422c";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(bx - 16, by + 18);
+  ctx.lineTo(bx - 13, by - 16);
+  ctx.lineTo(bx + 13, by - 16);
+  ctx.lineTo(bx + 16, by + 18);
+  ctx.stroke();
+
+  // Warm glow behind the bell
+  const glowRadius = 18 + bell.glow * 12;
+  const gGrad = ctx.createRadialGradient(bx, by - 2, 2, bx, by - 2, glowRadius);
+  gGrad.addColorStop(0, `rgba(255, 214, 112, ${0.28 + bell.glow * 0.55})`);
+  gGrad.addColorStop(1, "rgba(255, 214, 112, 0)");
+  ctx.fillStyle = gGrad;
+  ctx.beginPath();
+  ctx.arc(bx, by - 2, glowRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Swinging brass bell body
+  ctx.save();
+  ctx.translate(bx, by - 14);
+  ctx.rotate(bell.swing);
+
+  // Bell dome
+  const bGrad = ctx.createLinearGradient(-10, 0, 10, 0);
+  bGrad.addColorStop(0, "#9e6f2b");
+  bGrad.addColorStop(0.4, bell.glow > 0.15 ? "#ffe38e" : "#e3b857");
+  bGrad.addColorStop(1, "#7d531d");
+  ctx.fillStyle = bGrad;
+  ctx.beginPath();
+  ctx.moveTo(-5, 3);
+  ctx.quadraticCurveTo(-8, 12, -11, 18);
+  ctx.lineTo(11, 18);
+  ctx.quadraticCurveTo(8, 12, 5, 3);
+  ctx.closePath();
+  ctx.fill();
+
+  // Bell rim
+  ctx.fillStyle = "#c9973b";
+  ctx.beginPath();
+  ctx.ellipse(0, 18, 11.5, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Clapper bead
+  ctx.fillStyle = "#f7df94";
+  ctx.beginPath();
+  ctx.arc(0, 20, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Clear note badge below frame
+  ctx.fillStyle = isSelected ? "rgba(32, 82, 80, 0.92)" : "rgba(18, 34, 34, 0.78)";
+  ctx.beginPath();
+  ctx.roundRect(bx - 13, by + 13, 26, 13, 4);
+  ctx.fill();
+  if (isSelected) {
+    ctx.strokeStyle = "#b5f2ec";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = (bell.glow > 0.2 || isSelected) ? "#ffe8a3" : "#dcefe9";
+  ctx.font = "600 9px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(bell.note, bx, by + 19.5);
+}
+
+function drawSluice(tr, index, t) {
+  const sx = tr.sluiceX;
+  const sw = 18;
+  const topY = tr.y + tr.h - 4;
+  const nextY = index < TERRACES.length - 1 ? TERRACES[index + 1].y + 12 : H;
+  const dropH = nextY - topY;
+
+  // Stone/bamboo channel walls
+  ctx.fillStyle = "#3f4a44";
+  ctx.fillRect(sx - sw / 2 - 4, topY, 4, tr.bundH + 8);
+  ctx.fillRect(sx + sw / 2, topY, 4, tr.bundH + 8);
+
+  // Flowing water base
+  const flowGrad = ctx.createLinearGradient(0, topY, 0, nextY);
+  flowGrad.addColorStop(0, "rgba(120, 195, 195, 0.85)");
+  flowGrad.addColorStop(0.5, "rgba(95, 175, 180, 0.72)");
+  flowGrad.addColorStop(1, "rgba(190, 235, 235, 0.88)");
+
+  ctx.fillStyle = flowGrad;
+  ctx.fillRect(sx - sw / 2, topY, sw, dropH);
+
+  // Animated flowing water streaks
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(sx - sw / 2, topY, sw, dropH);
+  ctx.clip();
+
+  ctx.strokeStyle = "rgba(225, 248, 250, 0.65)";
+  ctx.lineWidth = 2;
+  const streakCount = 4;
+  for (let k = 0; k < streakCount; k++) {
+    const ox = sx - sw / 2 + 3 + k * 4;
+    const offset = ((t * 68 + k * 19 + index * 11) % (dropH + 14)) - 14;
+    ctx.beginPath();
+    ctx.moveTo(ox, topY + offset);
+    ctx.lineTo(ox, topY + offset + 12);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Splash foam where the sluice enters the next terrace
+  if (index < TERRACES.length - 1) {
+    const foamR = 8 + Math.sin(t * 7 + index) * 2;
+    ctx.fillStyle = "rgba(215, 242, 242, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(sx, nextY + 2, foamR * 1.4, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Acoustic gate seal with smooth sliding-open animation
+  const open = gateOpenProgress[index];
+  if (open < 1) {
+    const gateY = topY + tr.bundH * 0.55;
+    const locked = isTerraceGateLocked(index);
+    const pulse = locked ? 0.65 + 0.35 * Math.sin(t * 4 + index) : 1;
+    const alpha = (1 - open) * pulse;
+    const halfW = sw / 2 + 2;
+    const slideOffset = open * (sw * 0.9);
+
+    // Glow flash while parting open
+    if (!locked && open > 0 && open < 0.7) {
+      const burstAlpha = (1 - open / 0.7) * 0.6;
+      ctx.fillStyle = `rgba(180, 255, 225, ${burstAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(sx, gateY, 8 + open * 18, 6 + open * 10, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Crisp selection ring around the active bell
-    if (isSelected) {
-      ctx.strokeStyle = "#ffe58f";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.arc(bell.x, bell.y, 26, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    // Left gate leaf
+    ctx.fillStyle = `rgba(255, 200, 95, ${0.32 * alpha})`;
+    ctx.fillRect(sx - halfW - slideOffset, gateY - 6, halfW, 12);
+    // Right gate leaf
+    ctx.fillRect(sx + slideOffset, gateY - 6, halfW, 12);
 
-    // Pivot around the top hanger
-    ctx.translate(bell.x, bell.y - 20);
-    ctx.rotate(angle);
-
-    // Hanging cord
-    ctx.strokeStyle = "#cbb594";
+    ctx.strokeStyle = `rgba(255, 224, 130, ${0.9 * alpha})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(0, -4);
-    ctx.lineTo(0, 6);
+    // Left bars
+    ctx.moveTo(sx - halfW - 1 - slideOffset, gateY - 2);
+    ctx.lineTo(sx - slideOffset, gateY - 2);
+    ctx.moveTo(sx - halfW - 1 - slideOffset, gateY + 3);
+    ctx.lineTo(sx - slideOffset, gateY + 3);
+    // Right bars
+    ctx.moveTo(sx + slideOffset, gateY - 2);
+    ctx.lineTo(sx + halfW + 1 + slideOffset, gateY - 2);
+    ctx.moveTo(sx + slideOffset, gateY + 3);
+    ctx.lineTo(sx + halfW + 1 + slideOffset, gateY + 3);
     ctx.stroke();
+  }
+}
 
-    // Bell body
-    const bodyGrad = ctx.createLinearGradient(-14, 6, 14, 28);
-    bodyGrad.addColorStop(0, "#f5dc93");
-    bodyGrad.addColorStop(0.5, bell.color);
-    bodyGrad.addColorStop(1, "#9a6f28");
-    ctx.fillStyle = bodyGrad;
-    ctx.strokeStyle = bell.hovered ? "#fff3c4" : "#6e4e18";
-    ctx.lineWidth = bell.hovered ? 2 : 1.5;
-
+function drawRain() {
+  ctx.strokeStyle = "rgba(205, 228, 238, 0.45)";
+  ctx.lineWidth = 1;
+  for (const r of raindrops) {
+    ctx.globalAlpha = r.alpha;
     ctx.beginPath();
-    ctx.moveTo(-7, 6);
-    ctx.quadraticCurveTo(-13, 18, -16, 28);
-    ctx.lineTo(16, 28);
-    ctx.quadraticCurveTo(13, 18, 7, 6);
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(r.x, r.y);
+    ctx.lineTo(r.x - r.len * 0.22, r.y + r.len);
     ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
 
-    // Bell rim highlight
-    ctx.fillStyle = "#fce7a2";
-    ctx.beginPath();
-    ctx.ellipse(0, 28, 16, 3.5, 0, 0, Math.PI * 2);
-    ctx.fill();
+function drawTitleOverlay() {
+  // Compact HUD showing current acoustic gate & required harmonic chord
+  const panelW = 240;
+  const panelH = 44;
+  const px = (W - panelW) / 2;
+  const py = 12;
 
-    // Clapper ball
-    ctx.fillStyle = "#6e4e18";
-    ctx.beginPath();
-    ctx.arc(0, 31, 3.5, 0, Math.PI * 2);
-    ctx.fill();
+  let bg = "rgba(12, 26, 30, 0.72)";
+  if (wrongFlash > 0) bg = `rgba(140, 48, 48, ${0.65 + wrongFlash * 0.25})`;
+  if (gateUnlockFlash > 0) bg = `rgba(48, 138, 102, ${0.65 + gateUnlockFlash * 0.25})`;
 
-    // Bell number label (1-6 only)
-    ctx.fillStyle = "#3b280b";
-    ctx.font = "bold 12px system-ui, sans-serif";
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(px, py, panelW, panelH, 8);
+  ctx.fill();
+
+  ctx.strokeStyle = gateUnlockFlash > 0
+    ? "rgba(165, 245, 200, 0.9)"
+    : wrongFlash > 0
+      ? "rgba(255, 160, 160, 0.9)"
+      : "rgba(170, 220, 215, 0.35)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  if (currentGateIndex >= ACOUSTIC_GATES.length) {
+    ctx.fillStyle = "#e8fff3";
+    ctx.font = "600 13px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(bell.note, 0, 19);
-
-    ctx.restore();
+    ctx.fillText("All Acoustic Gates Unlocked!", W / 2, py + panelH / 2);
+    return;
   }
-}
 
-function drawRiceSprouts(time) {
-  ctx.strokeStyle = "#76b852";
-  ctx.lineWidth = 1.6;
-  ctx.lineCap = "round";
-  for (const s of sprouts) {
-    const sway = Math.sin(time * 2.2 + s.phase) * 2.4;
+  const gate = ACOUSTIC_GATES[currentGateIndex];
+  ctx.fillStyle = "rgba(226, 242, 240, 0.88)";
+  ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`${gate.name} (${currentGateIndex + 1}/${ACOUSTIC_GATES.length})`, px + 12, py + panelH / 2);
+
+  // Chord note pills
+  const pillW = 34;
+  const pillH = 22;
+  const gap = 6;
+  const startX = px + panelW - 12 - (gate.chord.length * pillW + (gate.chord.length - 1) * gap);
+  const pillY = py + (panelH - pillH) / 2;
+
+  gate.chord.forEach((note, idx) => {
+    const x = startX + idx * (pillW + gap);
+    const hit = matchedNotes.has(note);
+
+    ctx.fillStyle = hit ? "rgba(255, 212, 102, 0.95)" : "rgba(38, 66, 70, 0.88)";
     ctx.beginPath();
-    ctx.moveTo(s.x, s.y);
-    ctx.quadraticCurveTo(s.x + sway * 0.5, s.y - s.h * 0.6, s.x - 3 + sway, s.y - s.h);
-    ctx.moveTo(s.x, s.y);
-    ctx.quadraticCurveTo(s.x + sway * 0.5, s.y - s.h * 0.6, s.x + 3 + sway, s.y - s.h + 1);
+    ctx.roundRect(x, pillY, pillW, pillH, 5);
+    ctx.fill();
+
+    ctx.strokeStyle = hit ? "#fff0b8" : "rgba(180, 220, 215, 0.4)";
+    ctx.lineWidth = 1;
     ctx.stroke();
-  }
+
+    ctx.fillStyle = hit ? "#1a2826" : "#dcefe9";
+    ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(note, x + pillW / 2, pillY + pillH / 2 + 0.5);
+  });
 }
 
-function drawRipples(dt) {
-  ctx.lineWidth = 1;
-  for (const r of ripples) {
-    r.radius += r.speed * dt;
-    if (r.radius > r.maxRadius) {
-      r.radius = 0.5;
-      r.x = 24 + Math.random() * (WIDTH - 48);
-      r.y = 228 + Math.random() * (HEIGHT - 245);
-    }
-    const alpha = Math.max(0, 1 - r.radius / r.maxRadius) * 0.35;
-    ctx.strokeStyle = `rgba(210, 240, 236, ${alpha.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(r.x, r.y, r.radius, r.radius * 0.42, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-}
-
-function drawRain(dt) {
-  ctx.lineWidth = 1;
-  for (const d of raindrops) {
-    d.x -= d.speed * 0.16 * dt;
-    d.y += d.speed * dt;
-    if (d.y > HEIGHT) {
-      d.y = -d.len;
-      d.x = Math.random() * (WIDTH + 60);
-    }
-    ctx.strokeStyle = `rgba(205, 228, 235, ${d.alpha})`;
-    ctx.beginPath();
-    ctx.moveTo(d.x, d.y);
-    ctx.lineTo(d.x - d.len * 0.16, d.y + d.len);
-    ctx.stroke();
-  }
-}
-
-function drawOverlayCard(title, subtitle, accentColor) {
-  ctx.save();
-  ctx.fillStyle = "rgba(15, 23, 32, 0.62)";
-  ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-  ctx.fillStyle = "rgba(22, 34, 46, 0.88)";
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(42, 215, WIDTH - 84, 150, 14);
-  ctx.fill();
-  ctx.stroke();
+function drawOverlay(title, subtitle, hint) {
+  ctx.fillStyle = "rgba(12, 24, 28, 0.62)";
+  ctx.fillRect(0, 0, W, H);
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "#e8f3ef";
-  ctx.font = "bold 26px system-ui, sans-serif";
-  ctx.fillText(title, WIDTH / 2, 268);
 
-  ctx.fillStyle = "#b7cec8";
-  ctx.font = "14px system-ui, sans-serif";
-  ctx.fillText(subtitle, WIDTH / 2, 314);
-  ctx.restore();
+  ctx.fillStyle = "#e2f2f0";
+  ctx.font = "700 28px system-ui, -apple-system, sans-serif";
+  ctx.fillText(title, W / 2, H / 2 - 28);
+
+  ctx.fillStyle = "#a8d4ce";
+  ctx.font = "500 14px system-ui, -apple-system, sans-serif";
+  ctx.fillText(subtitle, W / 2, H / 2 + 8);
+
+  ctx.fillStyle = "rgba(226, 242, 240, 0.72)";
+  ctx.font = "400 12px system-ui, -apple-system, sans-serif";
+  ctx.fillText(hint, W / 2, H / 2 + 42);
 }
 
-function drawStateOverlay() {
-  if (gameState === GAME_STATES.MENU) {
-    drawOverlayCard("Monsoon Carillon", "Click or press Enter to Play", "#76b852");
-  } else if (gameState === GAME_STATES.PLAYING) {
-    ctx.save();
-    ctx.fillStyle = "rgba(15, 23, 32, 0.58)";
-    ctx.beginPath();
-    ctx.roundRect(10, 10, 262, 26, 6);
-    ctx.fill();
-    ctx.fillStyle = "#d9ede7";
-    ctx.font = "11px system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("1-6 / Arrows+Space / Click  |  P: Pause", 18, 23);
-
-    // Compact chord progress bar
-    ctx.fillStyle = "rgba(15, 23, 32, 0.58)";
-    ctx.beginPath();
-    ctx.roundRect(10, 42, 168, 24, 6);
-    ctx.fill();
-    ctx.fillStyle = "#ffe58f";
-    ctx.font = "bold 11px system-ui, sans-serif";
-    ctx.fillText(
-      `Chord: ${combinationProgress}/${REQUIRED_COMBINATION.length} (Zigzag)`,
-      18,
-      54
-    );
-
-    if (comboFeedbackTimer > 0 && comboFeedbackText) {
-      ctx.fillStyle = "rgba(15, 23, 32, 0.72)";
-      ctx.beginPath();
-      ctx.roundRect(10, 72, 240, 24, 6);
-      ctx.fill();
-      ctx.fillStyle = "#aef5dc";
-      ctx.font = "11px system-ui, sans-serif";
-      ctx.fillText(comboFeedbackText, 18, 84);
-    }
-    ctx.restore();
-  } else if (gameState === GAME_STATES.PAUSED) {
-    drawOverlayCard("Paused", "Click or press P to Resume", "#62a6a0");
-  } else if (gameState === GAME_STATES.WIN) {
-    drawOverlayCard("Harvest Saved!", "Click or press Enter for Menu", "#9ad970");
-  } else if (gameState === GAME_STATES.LOSE) {
-    drawOverlayCard("Terrace Flooded", "Click or press Enter for Menu", "#e07a5f");
+function drawStateUI() {
+  switch (currentState) {
+    case GAME_STATES.MENU:
+      drawOverlay("Monsoon Carillon", "Tap or press Enter to Start", "P / Esc: Pause");
+      break;
+    case GAME_STATES.PLAYING:
+      drawTitleOverlay();
+      break;
+    case GAME_STATES.PAUSED:
+      drawOverlay("Paused", "Tap or press P / Esc to Resume", "Enter: Resume  •  M: Menu");
+      break;
+    case GAME_STATES.WIN:
+      drawOverlay("Harvest Saved!", "Tap or press Enter to Play Again", "M: Menu");
+      break;
+    case GAME_STATES.LOSE:
+      drawOverlay("Terrace Flooded", "Tap or press Enter to Retry", "M: Menu");
+      break;
   }
 }
 
-let lastTime = performance.now();
+function update(dt) {
+  if (currentState !== GAME_STATES.PLAYING && currentState !== GAME_STATES.MENU) {
+    return;
+  }
+  elapsed += dt;
+  for (const r of raindrops) {
+    r.y += r.speed * dt;
+    r.x -= r.speed * 0.22 * dt;
+    if (r.y > H + 20) {
+      r.y = -20;
+      r.x = Math.random() * (W + 60);
+    }
+    if (r.x < -20) {
+      r.x = W + 20;
+    }
+  }
+
+  // Update bell swing physics and glow decay
+  for (const b of bells) {
+    const accel = -42 * b.swing - 4.2 * b.swingVel;
+    b.swingVel += accel * dt;
+    b.swing += b.swingVel * dt;
+    if (b.glow > 0) {
+      b.glow = Math.max(0, b.glow - dt * 1.4);
+    }
+  }
+
+  if (wrongFlash > 0) {
+    wrongFlash = Math.max(0, wrongFlash - dt * 1.8);
+  }
+  if (gateUnlockFlash > 0) {
+    gateUnlockFlash = Math.max(0, gateUnlockFlash - dt * 1.4);
+  }
+
+  // Smoothly animate unlocked acoustic gates sliding open
+  for (let i = 0; i < TERRACES.length; i++) {
+    if (!isTerraceGateLocked(i) && gateOpenProgress[i] < 1) {
+      gateOpenProgress[i] = Math.min(1, gateOpenProgress[i] + dt * 1.35);
+    }
+  }
+
+  // Smoothly rotate puzzle rings
+  for (let g = 0; g < 3; g++) {
+    if (g < currentGateIndex) {
+      // Unlocked: smoothly align to 0 rad (top marker)
+      ringAngles[g] += (0 - ringAngles[g]) * Math.min(1, dt * 6);
+    } else if (g === currentGateIndex) {
+      // Active: gentle continuous oscillation around its target angle
+      ringTargetAngles[g] += Math.sin(elapsed * 0.9 + g) * dt * 0.25;
+      ringAngles[g] += (ringTargetAngles[g] - ringAngles[g]) * Math.min(1, dt * 4.5);
+    } else {
+      // Locked waiting: slow ambient drift
+      ringAngles[g] += dt * (g % 2 === 0 ? 0.22 : -0.18);
+    }
+  }
+}
+
+function drawPuzzleRings(t) {
+  const cx = W / 2;
+  const cy = 108;
+  const radii = [44, 33, 22];
+
+  // Subtle conduit lines connecting the ring hub to each terrace sluice gate
+  for (let g = 0; g < ACOUSTIC_GATES.length; g++) {
+    const unlocked = g < currentGateIndex;
+    const active = g === currentGateIndex;
+    const tIdx = ACOUSTIC_GATES[g].terraces[0];
+    const targetX = TERRACES[tIdx].sluiceX;
+    const targetY = TERRACES[tIdx].y + TERRACES[tIdx].h + 2;
+
+    ctx.strokeStyle = unlocked
+      ? "rgba(155, 245, 205, 0.35)"
+      : active
+        ? "rgba(255, 220, 125, 0.25)"
+        : "rgba(150, 190, 190, 0.12)";
+    ctx.lineWidth = unlocked ? 1.6 : 1;
+    ctx.setLineDash(unlocked ? [] : [4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + radii[g]);
+    ctx.quadraticCurveTo(cx, (cy + targetY) * 0.5, targetX, targetY);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Outer mechanism housing shadow
+  ctx.fillStyle = "rgba(10, 22, 26, 0.45)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 50, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 3 concentric rotating puzzle rings
+  for (let g = 0; g < 3; g++) {
+    const r = radii[g];
+    const unlocked = g < currentGateIndex;
+    const active = g === currentGateIndex;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ringAngles[g]);
+
+    // Ring track
+    ctx.strokeStyle = unlocked
+      ? "rgba(155, 245, 205, 0.85)"
+      : active
+        ? "rgba(255, 214, 112, 0.85)"
+        : "rgba(165, 200, 205, 0.38)";
+    ctx.lineWidth = active ? 3.5 : 2.6;
+    ctx.setLineDash([16, 7]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Alignment notch jewel on the ring (at local -90 deg / top when angle === 0)
+    const nx = 0;
+    const ny = -r;
+    ctx.fillStyle = unlocked
+      ? "#9bf5cd"
+      : active
+        ? "#ffe082"
+        : "rgba(180, 210, 215, 0.55)";
+    ctx.beginPath();
+    ctx.arc(nx, ny, active ? 4 : 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // Center core indicator
+  const corePulse = 0.7 + 0.3 * Math.sin(t * 3.5);
+  ctx.fillStyle = currentGateIndex >= ACOUSTIC_GATES.length
+    ? `rgba(155, 245, 205, ${corePulse})`
+    : `rgba(255, 214, 112, ${0.55 * corePulse})`;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Fixed alignment marker at 12 o'clock
+  ctx.fillStyle = "#e8fff3";
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 49);
+  ctx.lineTo(cx - 4.5, cy - 56);
+  ctx.lineTo(cx + 4.5, cy - 56);
+  ctx.closePath();
+  ctx.fill();
+}
 
 function render(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const dt = Math.min(0.05, (now - lastTime) / 1000 || 0.016);
   lastTime = now;
-  const activeDt = gameState === GAME_STATES.PAUSED ? 0 : dt;
-  const time = now / 1000;
 
-  ctx.clearRect(0, 0, WIDTH, HEIGHT);
+  update(dt);
 
-  drawSkyAndClouds(time);
+  ctx.clearRect(0, 0, W, H);
+  drawSky(elapsed);
   drawDistantHills();
-
-  for (let i = 0; i < terraces.length; i++) {
-    const t = terraces[i];
-    const targetOpen = t.gateUnlocked ? 1 : 0;
-    t.gateOpen = (t.gateOpen || 0) + (targetOpen - (t.gateOpen || 0)) * Math.min(1, activeDt * 5);
-    drawTerrace(t, time);
-    drawSluiceChannel(t, terraces[i + 1], time);
-  }
-
-  if (comboFeedbackTimer > 0) {
-    comboFeedbackTimer = Math.max(0, comboFeedbackTimer - activeDt);
-  }
-  if (winDelayTimer > 0) {
-    winDelayTimer = Math.max(0, winDelayTimer - activeDt);
-    if (winDelayTimer === 0 && gameState === GAME_STATES.PLAYING) {
-      setState(GAME_STATES.WIN);
-    }
-  }
-
-  drawRiceSprouts(time);
-  drawZigzagPath();
-  drawBells(activeDt, time);
-  drawRipples(activeDt);
-  drawRain(activeDt);
-  drawStateOverlay();
+  drawPuzzleRings(elapsed);
+  drawTerraces(elapsed);
+  drawRain();
+  drawStateUI();
 
   requestAnimationFrame(render);
 }
+
+// Basic state switching & bell controls (keyboard + mouse)
+window.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+  if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+    if (currentState === GAME_STATES.PLAYING) {
+      e.preventDefault();
+      selectedBellIndex = (selectedBellIndex - 1 + bells.length) % bells.length;
+    }
+    return;
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+    if (currentState === GAME_STATES.PLAYING) {
+      e.preventDefault();
+      selectedBellIndex = (selectedBellIndex + 1) % bells.length;
+    }
+    return;
+  }
+
+  if (key === "enter" || key === " ") {
+    if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.WIN || currentState === GAME_STATES.LOSE) {
+      setState(GAME_STATES.PLAYING);
+    } else if (currentState === GAME_STATES.PAUSED) {
+      setState(GAME_STATES.PLAYING);
+    } else if (currentState === GAME_STATES.PLAYING) {
+      e.preventDefault();
+      ringBell(bells[selectedBellIndex]);
+    }
+  } else if (key === "p" || key === "escape") {
+    if (currentState === GAME_STATES.PLAYING) {
+      setState(GAME_STATES.PAUSED);
+    } else if (currentState === GAME_STATES.PAUSED) {
+      setState(GAME_STATES.PLAYING);
+    }
+  } else if (key === "m") {
+    setState(GAME_STATES.MENU);
+  } else if (key === "w" && currentState === GAME_STATES.PLAYING) {
+    setState(GAME_STATES.WIN);
+  } else if (key === "l" && currentState === GAME_STATES.PLAYING) {
+    setState(GAME_STATES.LOSE);
+  } else if (currentState === GAME_STATES.PLAYING && key >= "1" && key <= "6") {
+    selectedBellIndex = Number(key) - 1;
+    ringBell(bells[selectedBellIndex]);
+  }
+});
+
+function getCanvasCoords(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    mx: (e.clientX - rect.left) * (W / rect.width),
+    my: (e.clientY - rect.top) * (H / rect.height),
+  };
+}
+
+canvas.addEventListener("mousemove", (e) => {
+  if (currentState !== GAME_STATES.PLAYING) {
+    canvas.style.cursor = "pointer";
+    return;
+  }
+  const { mx, my } = getCanvasCoords(e);
+  let hoveringBell = false;
+  for (const b of bells) {
+    const dx = mx - b.x;
+    const dy = my - b.y;
+    if (dx * dx + dy * dy <= 28 * 28) {
+      selectedBellIndex = b.index;
+      hoveringBell = true;
+      break;
+    }
+  }
+  canvas.style.cursor = hoveringBell ? "pointer" : "default";
+});
+
+canvas.addEventListener("click", (e) => {
+  if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.WIN || currentState === GAME_STATES.LOSE) {
+    setState(GAME_STATES.PLAYING);
+    return;
+  }
+  if (currentState === GAME_STATES.PAUSED) {
+    setState(GAME_STATES.PLAYING);
+    return;
+  }
+  if (currentState === GAME_STATES.PLAYING) {
+    const { mx, my } = getCanvasCoords(e);
+    for (const b of bells) {
+      const dx = mx - b.x;
+      const dy = my - b.y;
+      if (dx * dx + dy * dy <= 28 * 28) {
+        selectedBellIndex = b.index;
+        ringBell(b);
+        break;
+      }
+    }
+  }
+});
 
 requestAnimationFrame(render);
