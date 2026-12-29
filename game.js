@@ -135,6 +135,7 @@ let gateUnlockFlash = 0;
 let feedbackText = "";
 let feedbackColor = "#e8fff3";
 let feedbackTimer = 0;
+let score = 0;
 let waterLevel = 0; // Rising floodwater height in px (0 = bottom, H = top)
 let isHeavyRain = false;
 const gateOpenProgress = TERRACES.map(() => 0); // 0 = closed, 1 = open
@@ -226,11 +227,13 @@ function checkChordHit(note) {
       if (isRingAligned(currentGateIndex)) {
         ringTargetAngles[currentGateIndex] = 0;
         gateUnlockFlash = 1.0;
+        score += 50;
         waterLevel = Math.max(0, waterLevel - 55); // Lower floodwater on gate unlock
-        showFeedback(`${gate.name} Unlocked!`, "#9bf5cd", 1.35);
+        showFeedback(`${gate.name} Unlocked! (+50)`, "#9bf5cd", 1.45);
         matchedNotes.clear();
         currentGateIndex += 1;
         if (currentGateIndex >= ACOUSTIC_GATES.length) {
+          score += 150;
           if (currentLevelIndex + 1 < LEVELS.length) {
             level2Unlocked = true;
             pendingLevelIndex = currentLevelIndex + 1;
@@ -250,7 +253,8 @@ function checkChordHit(note) {
         showFeedback("Ring Not Aligned — Strike Again!", "#ffe082", 1.35);
       }
     } else {
-      showFeedback(`Matched ${note}`, "#ffe8a3", 0.7);
+      score += 10;
+      showFeedback(`Bell ${note} Matched (+10)`, "#ffe8a3", 0.85);
     }
   } else {
     wrongFlash = 0.85;
@@ -268,6 +272,7 @@ function setState(nextState) {
       currentState === GAME_STATES.WIN ||
       currentState === GAME_STATES.LOSE)
   ) {
+    score = 0;
     loadLevel(0);
   }
   currentState = nextState;
@@ -705,13 +710,13 @@ function drawRain() {
 }
 
 function drawTitleOverlay() {
-  // Compact HUD showing current acoustic gate & required harmonic chord
-  const panelW = 240;
-  const panelH = 44;
-  const px = (W - panelW) / 2;
-  const py = 12;
+  // Clean compact top HUD: Level, Score, Gate Progress, Water % + Chord pills
+  const panelW = W - 20;
+  const panelH = 48;
+  const px = 10;
+  const py = 8;
 
-  let bg = "rgba(12, 26, 30, 0.72)";
+  let bg = "rgba(12, 26, 30, 0.78)";
   if (wrongFlash > 0) bg = `rgba(140, 48, 48, ${0.65 + wrongFlash * 0.25})`;
   if (gateUnlockFlash > 0) bg = `rgba(48, 138, 102, ${0.65 + gateUnlockFlash * 0.25})`;
 
@@ -728,48 +733,76 @@ function drawTitleOverlay() {
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  if (currentGateIndex >= ACOUSTIC_GATES.length) {
-    ctx.fillStyle = "#e8fff3";
-    ctx.font = "600 13px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("All Acoustic Gates Unlocked!", W / 2, py + panelH / 2);
-    return;
-  }
-
-  const gate = ACOUSTIC_GATES[currentGateIndex];
-  ctx.fillStyle = "rgba(226, 242, 240, 0.88)";
-  ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+  // Top stats row
+  const waterPct = Math.round(Math.min(100, Math.max(0, (waterLevel / H) * 100)));
+  ctx.fillStyle = "rgba(226, 242, 240, 0.92)";
+  ctx.font = "600 10.5px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(`${gate.name} (${currentGateIndex + 1}/${ACOUSTIC_GATES.length})`, px + 12, py + panelH / 2);
+  ctx.fillText(`LVL ${currentLevelIndex + 1}/${LEVELS.length}   SCORE: ${score}`, px + 10, py + 13);
 
-  // Chord note pills
-  const pillW = 34;
-  const pillH = 22;
-  const gap = 6;
-  const startX = px + panelW - 12 - (gate.chord.length * pillW + (gate.chord.length - 1) * gap);
-  const pillY = py + (panelH - pillH) / 2;
+  ctx.textAlign = "right";
+  ctx.fillStyle = waterPct >= 72 ? "#ffaaaa" : waterPct >= 40 ? "#ffe082" : "#b8f7e4";
+  ctx.fillText(`WATER: ${waterPct}%`, px + panelW - 10, py + 13);
 
-  gate.chord.forEach((note, idx) => {
-    const x = startX + idx * (pillW + gap);
-    const hit = matchedNotes.has(note);
-
-    ctx.fillStyle = hit ? "rgba(255, 212, 102, 0.95)" : "rgba(38, 66, 70, 0.88)";
-    ctx.beginPath();
-    ctx.roundRect(x, pillY, pillW, pillH, 5);
-    ctx.fill();
-
-    ctx.strokeStyle = hit ? "#fff0b8" : "rgba(180, 220, 215, 0.4)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = hit ? "#1a2826" : "#dcefe9";
-    ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  if (currentGateIndex >= ACOUSTIC_GATES.length) {
+    ctx.fillStyle = "#e8fff3";
+    ctx.font = "600 12px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(note, x + pillW / 2, pillY + pillH / 2 + 0.5);
-  });
+    ctx.fillText("All Acoustic Gates Unlocked!", W / 2, py + 34);
+  } else {
+    const gate = ACOUSTIC_GATES[currentGateIndex];
+    ctx.fillStyle = "rgba(226, 242, 240, 0.85)";
+    ctx.font = "600 10.5px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`GATES: ${currentGateIndex}/${ACOUSTIC_GATES.length}  (${gate.name})`, px + 10, py + 34);
+
+    // Chord note pills
+    const pillW = 28;
+    const pillH = 19;
+    const gap = 5;
+    const startX = px + panelW - 10 - (gate.chord.length * pillW + (gate.chord.length - 1) * gap);
+    const pillY = py + 24;
+
+    gate.chord.forEach((note, idx) => {
+      const x = startX + idx * (pillW + gap);
+      const hit = matchedNotes.has(note);
+
+      ctx.fillStyle = hit ? "rgba(255, 212, 102, 0.95)" : "rgba(38, 66, 70, 0.88)";
+      ctx.beginPath();
+      ctx.roundRect(x, pillY, pillW, pillH, 5);
+      ctx.fill();
+
+      ctx.strokeStyle = hit ? "#fff0b8" : "rgba(180, 220, 215, 0.4)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = hit ? "#1a2826" : "#dcefe9";
+      ctx.font = "700 10.5px system-ui, -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(note, x + pillW / 2, pillY + pillH / 2 + 0.5);
+    });
+  }
+
+  // Clear visual feedback for bell strikes and gate unlocks
+  if (feedbackTimer > 0 && feedbackText) {
+    const alpha = Math.min(1, feedbackTimer * 2);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = "rgba(10, 22, 26, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(W / 2 - 96, 86, 192, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = feedbackColor;
+    ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(feedbackText, W / 2, 96.5);
+    ctx.restore();
+  }
 
   // Level-specific instruction strip at bottom
   ctx.fillStyle = "rgba(12, 26, 30, 0.68)";
