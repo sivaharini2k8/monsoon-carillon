@@ -1371,8 +1371,19 @@ window.addEventListener("keydown", (e) => {
   }
 
   if (key === "enter" || key === " ") {
-    if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.WIN || currentState === GAME_STATES.LOSE) {
+    if (currentState === GAME_STATES.MENU) {
       setState(GAME_STATES.PLAYING);
+    } else if (currentState === GAME_STATES.WIN) {
+      if (currentLevelIndex + 1 < LEVELS.length) {
+        loadLevel(currentLevelIndex + 1);
+      } else {
+        score = 0;
+        loadLevel(0);
+      }
+      currentState = GAME_STATES.PLAYING;
+    } else if (currentState === GAME_STATES.LOSE) {
+      loadLevel(currentLevelIndex);
+      currentState = GAME_STATES.PLAYING;
     } else if (currentState === GAME_STATES.PAUSED) {
       setState(GAME_STATES.PLAYING);
     } else if (currentState === GAME_STATES.PLAYING) {
@@ -1412,7 +1423,8 @@ canvas.addEventListener("mousemove", (e) => {
   }
   const { mx, my } = getCanvasCoords(e);
   let hoveringBell = false;
-  for (const b of bells) {
+  for (let i = 0; i < ACTIVE_BELL_COUNT; i++) {
+    const b = bells[i];
     const dx = mx - b.x;
     const dy = my - b.y;
     if (dx * dx + dy * dy <= 28 * 28) {
@@ -1476,7 +1488,8 @@ canvas.addEventListener("click", (e) => {
   }
   if (currentState === GAME_STATES.PLAYING) {
     const { mx, my } = getCanvasCoords(e);
-    for (const b of bells) {
+    for (let i = 0; i < ACTIVE_BELL_COUNT; i++) {
+      const b = bells[i];
       const dx = mx - b.x;
       const dy = my - b.y;
       if (dx * dx + dy * dy <= 28 * 28) {
