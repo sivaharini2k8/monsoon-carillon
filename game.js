@@ -49,12 +49,119 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// Basic click/tap state-switching
-canvas.addEventListener("click", () => {
+// Interactive tuned carillon bells mounted across the paddy terraces
+const bells = [
+  { id: 0, note: "C5", freq: 523.25, terraceIndex: 0, x: 74,  color: "#e6b85c", glow: "rgba(246, 208, 120, 0.7)" },
+  { id: 1, note: "D5", freq: 587.33, terraceIndex: 0, x: 268, color: "#dfb052", glow: "rgba(240, 200, 112, 0.7)" },
+  { id: 2, note: "E5", freq: 659.25, terraceIndex: 1, x: 86,  color: "#d9a94c", glow: "rgba(235, 196, 108, 0.7)" },
+  { id: 3, note: "G5", freq: 783.99, terraceIndex: 2, x: 274, color: "#e8c26d", glow: "rgba(248, 214, 130, 0.7)" },
+  { id: 4, note: "A5", freq: 880.0,  terraceIndex: 3, x: 96,  color: "#e0b558", glow: "rgba(242, 204, 118, 0.7)" },
+  { id: 5, note: "C6", freq: 1046.5, terraceIndex: 4, x: 268, color: "#f0cb78", glow: "rgba(255, 226, 146, 0.75)" },
+].map((b) => ({
+  ...b,
+  y: 0, // computed from terrace position below
+  radius: 17,
+  ring: 0, // 0..1 animation intensity
+  swing: 0,
+  hovered: false,
+}));
+
+// Simple Web Audio API chime synthesizer for tuned bells
+let audioCtx = null;
+
+function playBellTone(freq) {
+  try {
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) return;
+      audioCtx = new AudioContextClass();
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume();
+    }
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const overtone = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const overtoneGain = audioCtx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, now);
+
+    overtone.type = "triangle";
+    overtone.frequency.setValueAtTime(freq * 2.0, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.28, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.4);
+
+    overtoneGain.gain.setValueAtTime(0.001, now);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.65);
+
+    osc.connect(gain);
+    overtone.connect(overtoneGain);
+    overtoneGain.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 1.45);
+    overtone.stop(now + 0.7);
+  } catch {
+    // Ignore audio errors if blocked by browser autoplay policy
+  }
+}
+
+function getCanvasCoords(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - rect.left) / rect.width) * WIDTH,
+    y: ((e.clientY - rect.top) / rect.height) * HEIGHT,
+  };
+}
+
+function getBellAt(x, y) {
+  for (const bell of bells) {
+    const dx = x - bell.x;
+    const dy = y - bell.y;
+    if (Math.hypot(dx, dy) <= bell.radius + 8) {
+      return bell;
+    }
+  }
+  return null;
+}
+
+function ringBell(bell) {
+  bell.ring = 1;
+  bell.swing = 1;
+  playBellTone(bell.freq);
+}
+
+canvas.addEventListener("mousemove", (e) => {
+  if (gameState !== GAME_STATES.PLAYING) {
+    bells.forEach((b) => (b.hovered = false));
+    canvas.style.cursor = "pointer";
+    return;
+  }
+  const { x, y } = getCanvasCoords(e);
+  const hit = getBellAt(x, y);
+  bells.forEach((b) => (b.hovered = b === hit));
+  canvas.style.cursor = hit ? "pointer" : "default";
+});
+
+// Basic click/tap state-switching & bell interaction
+canvas.addEventListener("click", (e) => {
   if (gameState === GAME_STATES.MENU || gameState === GAME_STATES.PAUSED) {
     setState(GAME_STATES.PLAYING);
   } else if (gameState === GAME_STATES.WIN || gameState === GAME_STATES.LOSE) {
     setState(GAME_STATES.MENU);
+  } else if (gameState === GAME_STATES.PLAYING) {
+    const { x, y } = getCanvasCoords(e);
+    const bell = getBellAt(x, y);
+    if (bell) {
+      ringBell(bell);
+    }
   }
 });
 
@@ -142,6 +249,14 @@ const terraces = [
     sluiceW: 38,
   },
 ];
+
+// Assign bell vertical positions based on their paddy terrace
+for (const bell of bells) {
+  const t = terraces[bell.terraceIndex];
+  if (t) {
+    bell.y = t.y + t.h * 0.42;
+  }
+}
 
 // Rice sprout tufts positioned across each terrace
 const sprouts = terraces.flatMap((t, idx) => {
@@ -339,6 +454,103 @@ function drawSluiceChannel(t, nextT, time) {
   }
 }
 
+function drawBells(dt, time) {
+  for (const bell of bells) {
+    if (bell.ring > 0) {
+      bell.ring = Math.max(0, bell.ring - dt * 1.15);
+    }
+    if (bell.swing > 0) {
+      bell.swing = Math.max(0, bell.swing - dt * 1.6);
+    }
+
+    const angle = Math.sin(time * 22 + bell.id) * 0.22 * bell.swing;
+
+    ctx.save();
+    // Bamboo/timber post & crossbeam behind the bell
+    ctx.strokeStyle = "#4d3622";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(bell.x - 18, bell.y + 24);
+    ctx.lineTo(bell.x - 18, bell.y - 24);
+    ctx.lineTo(bell.x + 18, bell.y - 24);
+    ctx.lineTo(bell.x + 18, bell.y + 24);
+    ctx.stroke();
+
+    // Expanding sound wave ring when rung
+    if (bell.ring > 0) {
+      const waveR = bell.radius + (1 - bell.ring) * 34;
+      ctx.strokeStyle = `rgba(255, 224, 130, ${(bell.ring * 0.85).toFixed(3)})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(bell.x, bell.y, waveR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Subtle hover/active halo
+    if (bell.hovered || bell.ring > 0.1) {
+      const haloGrad = ctx.createRadialGradient(bell.x, bell.y, 4, bell.x, bell.y, 30);
+      haloGrad.addColorStop(0, bell.glow);
+      haloGrad.addColorStop(1, "rgba(255, 220, 130, 0)");
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(bell.x, bell.y, 30, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Pivot around the top hanger
+    ctx.translate(bell.x, bell.y - 20);
+    ctx.rotate(angle);
+
+    // Hanging cord
+    ctx.strokeStyle = "#cbb594";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -4);
+    ctx.lineTo(0, 6);
+    ctx.stroke();
+
+    // Bell body
+    const bodyGrad = ctx.createLinearGradient(-14, 6, 14, 28);
+    bodyGrad.addColorStop(0, "#f5dc93");
+    bodyGrad.addColorStop(0.5, bell.color);
+    bodyGrad.addColorStop(1, "#9a6f28");
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = bell.hovered ? "#fff3c4" : "#6e4e18";
+    ctx.lineWidth = bell.hovered ? 2 : 1.5;
+
+    ctx.beginPath();
+    ctx.moveTo(-7, 6);
+    ctx.quadraticCurveTo(-13, 18, -16, 28);
+    ctx.lineTo(16, 28);
+    ctx.quadraticCurveTo(13, 18, 7, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bell rim highlight
+    ctx.fillStyle = "#fce7a2";
+    ctx.beginPath();
+    ctx.ellipse(0, 28, 16, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clapper ball
+    ctx.fillStyle = "#6e4e18";
+    ctx.beginPath();
+    ctx.arc(0, 31, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Note label on the bell
+    ctx.fillStyle = "#3b280b";
+    ctx.font = "bold 10px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(bell.note, 0, 19);
+
+    ctx.restore();
+  }
+}
+
 function drawRiceSprouts(time) {
   ctx.strokeStyle = "#76b852";
   ctx.lineWidth = 1.6;
@@ -456,6 +668,7 @@ function render(now) {
   }
 
   drawRiceSprouts(time);
+  drawBells(activeDt, time);
   drawRipples(activeDt);
   drawRain(activeDt);
   drawStateOverlay();
