@@ -111,6 +111,9 @@ const LEVELS = [
 ];
 
 let currentLevelIndex = 0;
+let level2Unlocked = false;
+let levelTransitionTimer = 0;
+let pendingLevelIndex = -1;
 let ACTIVE_BELL_COUNT = LEVELS[0].bellCount;
 let ACOUSTIC_GATES = LEVELS[0].gates;
 
@@ -222,15 +225,18 @@ function checkChordHit(note) {
         matchedNotes.clear();
         currentGateIndex += 1;
         if (currentGateIndex >= ACOUSTIC_GATES.length) {
-          setTimeout(() => {
-            if (currentState !== GAME_STATES.PLAYING) return;
-            if (currentLevelIndex + 1 < LEVELS.length) {
-              loadLevel(currentLevelIndex + 1);
-              showFeedback("Level 2 Unlocked! 6 Bells Active", "#9bf5cd", 1.8);
-            } else {
-              setState(GAME_STATES.WIN);
-            }
-          }, 550);
+          if (currentLevelIndex + 1 < LEVELS.length) {
+            level2Unlocked = true;
+            pendingLevelIndex = currentLevelIndex + 1;
+            levelTransitionTimer = 1.8;
+            showFeedback("Level 1 Complete!", "#9bf5cd", 1.8);
+          } else {
+            setTimeout(() => {
+              if (currentState === GAME_STATES.PLAYING) {
+                setState(GAME_STATES.WIN);
+              }
+            }, 600);
+          }
         }
       } else {
         // Combination matched, gently pull ring into alignment for next strike
@@ -402,7 +408,7 @@ function drawDistantHills() {
 }
 
 function drawTerraces(t) {
-  for (let i = 0; i < TERRACES.length; i++) {
+  for (let i = 0; i < ACTIVE_BELL_COUNT; i++) {
     const tr = TERRACES[i];
     const left = tr.padX;
     const width = W - tr.padX * 2;
@@ -591,7 +597,7 @@ function drawSluice(tr, index, t) {
   const sx = tr.sluiceX;
   const sw = 18;
   const topY = tr.y + tr.h - 4;
-  const nextY = index < TERRACES.length - 1 ? TERRACES[index + 1].y + 12 : H;
+  const nextY = index < ACTIVE_BELL_COUNT - 1 ? TERRACES[index + 1].y + 12 : H;
   const dropH = nextY - topY;
 
   // Stone/bamboo channel walls
@@ -848,6 +854,16 @@ function update(dt) {
     feedbackTimer = Math.max(0, feedbackTimer - dt);
   }
 
+  // Smooth transition timer between Level 1 and Level 2
+  if (levelTransitionTimer > 0) {
+    const prev = levelTransitionTimer;
+    levelTransitionTimer = Math.max(0, levelTransitionTimer - dt);
+    if (prev > 0.9 && levelTransitionTimer <= 0.9 && pendingLevelIndex >= 0) {
+      loadLevel(pendingLevelIndex);
+      pendingLevelIndex = -1;
+    }
+  }
+
   // Smoothly animate unlocked acoustic gates sliding open
   for (let i = 0; i < TERRACES.length; i++) {
     if (!isTerraceGateLocked(i) && gateOpenProgress[i] < 1) {
@@ -1023,6 +1039,27 @@ function render(now) {
   drawTerraces(elapsed);
   drawRain();
   drawStateUI();
+
+  // Level transition overlay (smooth fade & banner between Level 1 and Level 2)
+  if (levelTransitionTimer > 0) {
+    const p = 1 - levelTransitionTimer / 1.8;
+    const alpha = Math.sin(p * Math.PI);
+    ctx.fillStyle = `rgba(10, 26, 30, ${alpha * 0.72})`;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, alpha * 1.4);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#9bf5cd";
+    ctx.font = "700 24px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Level 1 Complete!", W / 2, H / 2 - 18);
+
+    ctx.fillStyle = "#e2f2f0";
+    ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Unlocking Level 2 • 6 Bells & Active Runoff", W / 2, H / 2 + 16);
+    ctx.restore();
+  }
 
   requestAnimationFrame(render);
 }
