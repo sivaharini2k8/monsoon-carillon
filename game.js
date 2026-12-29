@@ -135,7 +135,11 @@ let gateUnlockFlash = 0;
 let feedbackText = "";
 let feedbackColor = "#e8fff3";
 let feedbackTimer = 0;
+let waterLevel = 0; // Rising floodwater height in px (0 = bottom, H = top)
+let isHeavyRain = false;
 const gateOpenProgress = TERRACES.map(() => 0); // 0 = closed, 1 = open
+
+const RETRY_BTN = { x: W / 2 - 58, y: H / 2 + 28, w: 116, h: 36 };
 
 // Rotating puzzle rings connected to the 3 acoustic gates
 const ringAngles = [0.8, -1.3, 2.1];
@@ -161,6 +165,7 @@ function resetGates() {
   ringVel[2] = 0;
   feedbackText = "";
   feedbackTimer = 0;
+  waterLevel = 0;
 }
 
 function normalizeAngle(a) {
@@ -221,6 +226,7 @@ function checkChordHit(note) {
       if (isRingAligned(currentGateIndex)) {
         ringTargetAngles[currentGateIndex] = 0;
         gateUnlockFlash = 1.0;
+        waterLevel = Math.max(0, waterLevel - 55); // Lower floodwater on gate unlock
         showFeedback(`${gate.name} Unlocked!`, "#9bf5cd", 1.35);
         matchedNotes.clear();
         currentGateIndex += 1;
@@ -797,6 +803,95 @@ function drawOverlay(title, subtitle, hint) {
   ctx.fillText(hint, W / 2, H / 2 + 42);
 }
 
+function drawRisingWater(t) {
+  if (waterLevel <= 0) return;
+  const surfaceY = H - waterLevel;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(0, surfaceY);
+  for (let x = 0; x <= W; x += 12) {
+    const wave = Math.sin(t * 2.8 + x * 0.045) * 4 + Math.cos(t * 1.9 - x * 0.03) * 2;
+    ctx.lineTo(x, surfaceY + wave);
+  }
+  ctx.lineTo(W, H);
+  ctx.closePath();
+
+  const floodGrad = ctx.createLinearGradient(0, surfaceY, 0, H);
+  floodGrad.addColorStop(0, "rgba(72, 168, 178, 0.58)");
+  floodGrad.addColorStop(0.25, "rgba(38, 118, 128, 0.68)");
+  floodGrad.addColorStop(1, "rgba(18, 56, 66, 0.82)");
+  ctx.fillStyle = floodGrad;
+  ctx.fill();
+
+  // Animated foam crest along the rising surface
+  ctx.strokeStyle = "rgba(215, 248, 250, 0.72)";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let x = 0; x <= W; x += 12) {
+    const wave = Math.sin(t * 2.8 + x * 0.045) * 4 + Math.cos(t * 1.9 - x * 0.03) * 2;
+    if (x === 0) ctx.moveTo(x, surfaceY + wave);
+    else ctx.lineTo(x, surfaceY + wave);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFloodWarning(t) {
+  const ratio = waterLevel / H;
+  if (ratio < 0.72 || currentState !== GAME_STATES.PLAYING) return;
+  const urgency = Math.min(1, (ratio - 0.72) / 0.28);
+  const pulse = 0.5 + 0.5 * Math.sin(t * (7 + urgency * 7));
+
+  // Pulsing red border vignette warning
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 86, 86, ${(0.35 + urgency * 0.45) * pulse})`;
+  ctx.lineWidth = 6 + urgency * 6;
+  ctx.strokeRect(0, 0, W, H);
+
+  // Crisp warning banner
+  ctx.fillStyle = `rgba(145, 28, 28, ${0.72 + pulse * 0.2})`;
+  ctx.beginPath();
+  ctx.roundRect(W / 2 - 74, 62, 148, 22, 6);
+  ctx.fill();
+
+  ctx.fillStyle = "#ffe5e5";
+  ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("⚠ FLOOD WARNING", W / 2, 73.5);
+  ctx.restore();
+}
+
+function drawLoseScreen() {
+  ctx.fillStyle = "rgba(10, 20, 26, 0.72)";
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffb3b3";
+  ctx.font = "800 30px system-ui, -apple-system, sans-serif";
+  ctx.fillText("GAME OVER", W / 2, H / 2 - 28);
+
+  ctx.fillStyle = "#dcefe9";
+  ctx.font = "500 13px system-ui, -apple-system, sans-serif";
+  ctx.fillText("The monsoon water reached the top", W / 2, H / 2 + 2);
+
+  // RETRY button
+  ctx.fillStyle = "#3b8c7c";
+  ctx.beginPath();
+  ctx.roundRect(RETRY_BTN.x, RETRY_BTN.y, RETRY_BTN.w, RETRY_BTN.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = "#9bf5cd";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "700 14px system-ui, -apple-system, sans-serif";
+  ctx.fillText("RETRY", W / 2, RETRY_BTN.y + RETRY_BTN.h / 2 + 0.5);
+}
+
 function drawStateUI() {
   switch (currentState) {
     case GAME_STATES.MENU:
@@ -812,7 +907,7 @@ function drawStateUI() {
       drawOverlay("Harvest Saved!", "Tap or press Enter to Play Again", "M: Menu");
       break;
     case GAME_STATES.LOSE:
-      drawOverlay("Terrace Flooded", "Tap or press Enter to Retry", "M: Menu");
+      drawLoseScreen();
       break;
   }
 }
@@ -861,6 +956,19 @@ function update(dt) {
     if (prev > 0.9 && levelTransitionTimer <= 0.9 && pendingLevelIndex >= 0) {
       loadLevel(pendingLevelIndex);
       pendingLevelIndex = -1;
+    }
+  } else if (currentState === GAME_STATES.PLAYING) {
+    // Periodic heavy monsoon rain bursts (stronger in Level 2)
+    const rainWave = Math.sin(elapsed * 0.55);
+    isHeavyRain = rainWave > 0.35;
+
+    // Gradually raise floodwater from bottom to top across the paddy terraces
+    const baseRate = currentLevelIndex === 0 ? 7.5 : 16.0;
+    const rainMultiplier = isHeavyRain ? (currentLevelIndex === 0 ? 1.65 : 1.9) : 1.0;
+    waterLevel += baseRate * rainMultiplier * dt;
+    if (waterLevel >= H) {
+      waterLevel = H;
+      setState(GAME_STATES.LOSE);
     }
   }
 
@@ -1037,7 +1145,9 @@ function render(now) {
   drawDistantHills();
   drawPuzzleRings(elapsed);
   drawTerraces(elapsed);
+  drawRisingWater(elapsed);
   drawRain();
+  drawFloodWarning(elapsed);
   drawStateUI();
 
   // Level transition overlay (smooth fade & banner between Level 1 and Level 2)
@@ -1137,8 +1247,21 @@ canvas.addEventListener("mousemove", (e) => {
 });
 
 canvas.addEventListener("click", (e) => {
-  if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.WIN || currentState === GAME_STATES.LOSE) {
+  if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.WIN) {
     setState(GAME_STATES.PLAYING);
+    return;
+  }
+  if (currentState === GAME_STATES.LOSE) {
+    const { mx, my } = getCanvasCoords(e);
+    if (
+      mx >= RETRY_BTN.x &&
+      mx <= RETRY_BTN.x + RETRY_BTN.w &&
+      my >= RETRY_BTN.y &&
+      my <= RETRY_BTN.y + RETRY_BTN.h
+    ) {
+      loadLevel(currentLevelIndex);
+      currentState = GAME_STATES.PLAYING;
+    }
     return;
   }
   if (currentState === GAME_STATES.PAUSED) {
