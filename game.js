@@ -16,9 +16,34 @@ const GAME_STATES = Object.freeze({
 let gameState = GAME_STATES.MENU;
 let selectedBellIndex = 0;
 
+// Required harmonic chord in zigzag order across the paddy terraces
+const REQUIRED_COMBINATION = [0, 1, 2, 3, 4, 5]; // C5 -> D5 -> E5 -> G5 -> A5 -> C6
+let combinationProgress = 0;
+let comboFeedbackTimer = 0;
+let comboFeedbackText = "";
+let winDelayTimer = 0;
+
+function resetPuzzle() {
+  combinationProgress = 0;
+  comboFeedbackTimer = 0;
+  comboFeedbackText = "";
+  winDelayTimer = 0;
+  for (const t of terraces) {
+    t.gateUnlocked = false;
+  }
+}
+
 function setState(nextState) {
   if (!Object.values(GAME_STATES).includes(nextState)) return;
   if (gameState === nextState) return;
+  if (
+    nextState === GAME_STATES.PLAYING &&
+    (gameState === GAME_STATES.MENU ||
+      gameState === GAME_STATES.WIN ||
+      gameState === GAME_STATES.LOSE)
+  ) {
+    resetPuzzle();
+  }
   gameState = nextState;
 }
 
@@ -154,6 +179,38 @@ function ringBell(bell) {
   bell.ring = 1;
   bell.swing = 1;
   playBellTone(bell.freq);
+
+  if (gameState !== GAME_STATES.PLAYING) return;
+
+  const expectedId = REQUIRED_COMBINATION[combinationProgress];
+  if (bell.id === expectedId) {
+    combinationProgress++;
+    const gateIndex = Math.min(terraces.length - 1, bell.terraceIndex);
+    if (terraces[gateIndex]) {
+      terraces[gateIndex].gateUnlocked = true;
+    }
+    comboFeedbackText = `${bell.note} matched! (${combinationProgress}/${REQUIRED_COMBINATION.length})`;
+    comboFeedbackTimer = 1.6;
+
+    if (combinationProgress >= REQUIRED_COMBINATION.length) {
+      for (const t of terraces) t.gateUnlocked = true;
+      comboFeedbackText = "Harmonic Chord Unlocked!";
+      comboFeedbackTimer = 2.0;
+      winDelayTimer = 0.85;
+    }
+  } else {
+    // Allow starting over immediately if player hits the first bell
+    resetPuzzle();
+    if (bell.id === REQUIRED_COMBINATION[0]) {
+      combinationProgress = 1;
+      if (terraces[0]) terraces[0].gateUnlocked = true;
+      comboFeedbackText = `${bell.note} matched! (1/${REQUIRED_COMBINATION.length})`;
+      comboFeedbackTimer = 1.6;
+    } else {
+      comboFeedbackText = `Wrong bell — start with ${bells[REQUIRED_COMBINATION[0]].note}`;
+      comboFeedbackTimer = 1.8;
+    }
+  }
 }
 
 canvas.addEventListener("mousemove", (e) => {
@@ -451,11 +508,25 @@ function drawSluiceChannel(t, nextT, time) {
     ctx.stroke();
   }
 
-  // Wooden sluice gate crossbeam at the top of the channel
-  ctx.fillStyle = "#5c4028";
-  ctx.fillRect(sx - 7, sy - 3, sw + 14, 7);
-  ctx.fillStyle = "#7a5838";
-  ctx.fillRect(sx - 6, sy - 3, sw + 12, 2);
+  // Acoustic sluice gate (opens & glows when unlocked)
+  if (t.gateUnlocked) {
+    // Open gate lifted aside with glowing teal crest
+    ctx.fillStyle = "rgba(130, 240, 224, 0.7)";
+    ctx.fillRect(sx - 6, sy - 6, 4, 14);
+    ctx.fillRect(sx + sw + 2, sy - 6, 4, 14);
+    ctx.strokeStyle = "rgba(170, 255, 240, 0.85)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(sx + 1, sy);
+    ctx.lineTo(sx + sw - 1, sy);
+    ctx.stroke();
+  } else {
+    // Locked wooden sluice gate crossbeam at the top of the channel
+    ctx.fillStyle = "#5c4028";
+    ctx.fillRect(sx - 7, sy - 3, sw + 14, 7);
+    ctx.fillStyle = "#7a5838";
+    ctx.fillRect(sx - 6, sy - 3, sw + 12, 2);
+  }
 
   // Spillway cascade into the next terrace
   if (nextT) {
@@ -474,6 +545,28 @@ function drawSluiceChannel(t, nextT, time) {
     ctx.ellipse(sx + sw / 2, nextT.y + 8, sw * 0.65 + foamPulse, 4, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+function drawZigzagPath() {
+  if (gameState !== GAME_STATES.PLAYING) return;
+  ctx.save();
+  ctx.lineWidth = 2;
+  ctx.setLineDash([5, 5]);
+  for (let i = 0; i < REQUIRED_COMBINATION.length - 1; i++) {
+    const a = bells[REQUIRED_COMBINATION[i]];
+    const b = bells[REQUIRED_COMBINATION[i + 1]];
+    if (!a || !b) continue;
+    ctx.strokeStyle =
+      i < combinationProgress - 1
+        ? "rgba(154, 240, 210, 0.85)"
+        : "rgba(255, 229, 143, 0.35)";
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
 }
 
 function drawBells(dt, time) {
@@ -685,6 +778,29 @@ function drawStateOverlay() {
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillText("1-6 / Arrows+Space / Click  |  P: Pause", 18, 23);
+
+    // Compact chord progress bar
+    ctx.fillStyle = "rgba(15, 23, 32, 0.58)";
+    ctx.beginPath();
+    ctx.roundRect(10, 42, 168, 24, 6);
+    ctx.fill();
+    ctx.fillStyle = "#ffe58f";
+    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.fillText(
+      `Chord: ${combinationProgress}/${REQUIRED_COMBINATION.length} (Zigzag)`,
+      18,
+      54
+    );
+
+    if (comboFeedbackTimer > 0 && comboFeedbackText) {
+      ctx.fillStyle = "rgba(15, 23, 32, 0.72)";
+      ctx.beginPath();
+      ctx.roundRect(10, 72, 240, 24, 6);
+      ctx.fill();
+      ctx.fillStyle = "#aef5dc";
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.fillText(comboFeedbackText, 18, 84);
+    }
     ctx.restore();
   } else if (gameState === GAME_STATES.PAUSED) {
     drawOverlayCard("Paused", "Click or press P to Resume", "#62a6a0");
@@ -713,7 +829,18 @@ function render(now) {
     drawSluiceChannel(terraces[i], terraces[i + 1], time);
   }
 
+  if (comboFeedbackTimer > 0) {
+    comboFeedbackTimer = Math.max(0, comboFeedbackTimer - activeDt);
+  }
+  if (winDelayTimer > 0) {
+    winDelayTimer = Math.max(0, winDelayTimer - activeDt);
+    if (winDelayTimer === 0 && gameState === GAME_STATES.PLAYING) {
+      setState(GAME_STATES.WIN);
+    }
+  }
+
   drawRiceSprouts(time);
+  drawZigzagPath();
   drawBells(activeDt, time);
   drawRipples(activeDt);
   drawRain(activeDt);
