@@ -759,6 +759,34 @@ function update(dt) {
   }
 }
 
+function drawGear(gx, gy, outerR, teeth, angle, color, hubColor) {
+  const innerR = outerR - 2.2;
+  ctx.save();
+  ctx.translate(gx, gy);
+  ctx.rotate(angle);
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const a = (i * Math.PI) / teeth;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Center axle hub
+  ctx.fillStyle = hubColor;
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(2, outerR * 0.36), 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function drawPuzzleRings(t) {
   const cx = W / 2;
   const cy = 108;
@@ -791,6 +819,20 @@ function drawPuzzleRings(t) {
   ctx.beginPath();
   ctx.arc(cx, cy, 50, 0, Math.PI * 2);
   ctx.fill();
+
+  // Connected gears between neighbouring puzzle rings
+  // Outer <-> Middle ring gear pair (left side)
+  const g01Color = currentGateIndex >= 1 ? "#9bf5cd" : currentGateIndex === 0 ? "#e3b857" : "rgba(165, 200, 205, 0.65)";
+  const g01Angle = -ringAngles[0] * (radii[0] / 7);
+  drawGear(cx - 38.5, cy, 7, 8, g01Angle, g01Color, "#1d2f36");
+  drawGear(cx + 38.5, cy, 7, 8, -g01Angle + 0.2, g01Color, "#1d2f36");
+
+  // Middle <-> Inner ring gear pair (top-right / bottom-left diagonal)
+  const g12Color = currentGateIndex >= 2 ? "#9bf5cd" : currentGateIndex === 1 ? "#e3b857" : "rgba(165, 200, 205, 0.65)";
+  const g12Angle = -ringAngles[1] * (radii[1] / 6);
+  const d12 = 27.5 * 0.7071;
+  drawGear(cx + d12, cy - d12, 6, 7, g12Angle, g12Color, "#1d2f36");
+  drawGear(cx - d12, cy + d12, 6, 7, -g12Angle + 0.15, g12Color, "#1d2f36");
 
   // 3 concentric rotating puzzle rings
   for (let g = 0; g < 3; g++) {
