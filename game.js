@@ -82,11 +82,14 @@ const GAME_STATES = {
 
 let currentState = GAME_STATES.MENU;
 
+// Level 1 configuration: 5 bells, simple 2-note harmonic puzzles, calm water
+const ACTIVE_BELL_COUNT = 5;
+
 // Harmonic chord acoustic gates
 const ACOUSTIC_GATES = [
-  { name: "Gate 1", chord: ["1", "3", "4"], terraces: [0, 1] },
-  { name: "Gate 2", chord: ["2", "4", "5"], terraces: [2, 3] },
-  { name: "Gate 3", chord: ["3", "4", "6"], terraces: [4, 5] },
+  { name: "Gate 1", chord: ["1", "3"], terraces: [0, 1] },
+  { name: "Gate 2", chord: ["2", "4"], terraces: [2, 3] },
+  { name: "Gate 3", chord: ["3", "5"], terraces: [4, 5] },
 ];
 
 let currentGateIndex = 0;
@@ -132,7 +135,8 @@ function normalizeAngle(a) {
 }
 
 function isRingAligned(gateIdx) {
-  return Math.abs(normalizeAngle(ringAngles[gateIdx])) < 0.9;
+  // Generous alignment tolerance for beginner-friendly Level 1
+  return Math.abs(normalizeAngle(ringAngles[gateIdx])) < 1.35;
 }
 
 function showFeedback(text, color, duration = 1.2) {
@@ -441,8 +445,10 @@ function drawTerraces(t) {
     // 5. Sluice channel carved through the bund with flowing water
     drawSluice(tr, i, t);
 
-    // 6. Interactive tuned bell on this terrace
-    drawBell(bells[i], t);
+    // 6. Interactive tuned bell on this terrace (Level 1 shows 5 bells: 1–5)
+    if (i < ACTIVE_BELL_COUNT) {
+      drawBell(bells[i], t);
+    }
   }
 }
 
@@ -577,7 +583,7 @@ function drawSluice(tr, index, t) {
   const streakCount = 4;
   for (let k = 0; k < streakCount; k++) {
     const ox = sx - sw / 2 + 3 + k * 4;
-    const offset = ((t * 68 + k * 19 + index * 11) % (dropH + 14)) - 14;
+    const offset = ((t * 42 + k * 19 + index * 11) % (dropH + 14)) - 14;
     ctx.beginPath();
     ctx.moveTo(ox, topY + offset);
     ctx.lineTo(ox, topY + offset + 12);
@@ -716,18 +722,16 @@ function drawTitleOverlay() {
     ctx.fillText(note, x + pillW / 2, pillY + pillH / 2 + 0.5);
   });
 
-  // Success / failure feedback badge
-  if (feedbackTimer > 0 && feedbackText) {
-    const alpha = Math.min(1, feedbackTimer * 2);
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = feedbackColor;
-    ctx.font = "600 11px system-ui, -apple-system, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillText(feedbackText, W / 2, py + panelH + 6);
-    ctx.restore();
-  }
+  // Beginner-friendly instruction strip at bottom
+  ctx.fillStyle = "rgba(12, 26, 30, 0.68)";
+  ctx.beginPath();
+  ctx.roundRect(22, H - 30, W - 44, 22, 6);
+  ctx.fill();
+  ctx.fillStyle = "rgba(226, 242, 240, 0.9)";
+  ctx.font = "500 10.5px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("Level 1: Click bells or press 1–5 to match the chord", W / 2, H - 19);
 }
 
 function drawOverlay(title, subtitle, hint) {
@@ -753,7 +757,7 @@ function drawOverlay(title, subtitle, hint) {
 function drawStateUI() {
   switch (currentState) {
     case GAME_STATES.MENU:
-      drawOverlay("Monsoon Carillon", "Tap or press Enter to Start", "P / Esc: Pause");
+      drawOverlay("Monsoon Carillon", "Level 1 • Press Enter or Tap to Start", "Match 2 bells (1–5) to open each gate");
       break;
     case GAME_STATES.PLAYING:
       drawTitleOverlay();
@@ -992,14 +996,14 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
     if (currentState === GAME_STATES.PLAYING) {
       e.preventDefault();
-      selectedBellIndex = (selectedBellIndex - 1 + bells.length) % bells.length;
+      selectedBellIndex = (selectedBellIndex - 1 + ACTIVE_BELL_COUNT) % ACTIVE_BELL_COUNT;
     }
     return;
   }
   if (e.key === "ArrowDown" || e.key === "ArrowRight") {
     if (currentState === GAME_STATES.PLAYING) {
       e.preventDefault();
-      selectedBellIndex = (selectedBellIndex + 1) % bells.length;
+      selectedBellIndex = (selectedBellIndex + 1) % ACTIVE_BELL_COUNT;
     }
     return;
   }
@@ -1025,7 +1029,7 @@ window.addEventListener("keydown", (e) => {
     setState(GAME_STATES.WIN);
   } else if (key === "l" && currentState === GAME_STATES.PLAYING) {
     setState(GAME_STATES.LOSE);
-  } else if (currentState === GAME_STATES.PLAYING && key >= "1" && key <= "6") {
+  } else if (currentState === GAME_STATES.PLAYING && key >= "1" && key <= String(ACTIVE_BELL_COUNT)) {
     selectedBellIndex = Number(key) - 1;
     ringBell(bells[selectedBellIndex]);
   }
