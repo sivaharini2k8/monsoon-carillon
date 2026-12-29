@@ -14,6 +14,7 @@ const GAME_STATES = Object.freeze({
 });
 
 let gameState = GAME_STATES.MENU;
+let selectedBellIndex = 0;
 
 function setState(nextState) {
   if (!Object.values(GAME_STATES).includes(nextState)) return;
@@ -21,7 +22,7 @@ function setState(nextState) {
   gameState = nextState;
 }
 
-// Basic keyboard state-switching controls
+// Keyboard state-switching & bell controls
 window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
 
@@ -35,6 +36,23 @@ window.addEventListener("keydown", (e) => {
       setState(GAME_STATES.WIN);
     } else if (key === "l") {
       setState(GAME_STATES.LOSE);
+    } else if (key >= "1" && key <= "6") {
+      const idx = Number(key) - 1;
+      if (bells[idx]) {
+        selectedBellIndex = idx;
+        ringBell(bells[idx]);
+      }
+    } else if (key === "arrowleft" || key === "arrowup" || key === "a") {
+      e.preventDefault();
+      selectedBellIndex = (selectedBellIndex - 1 + bells.length) % bells.length;
+    } else if (key === "arrowright" || key === "arrowdown" || key === "d") {
+      e.preventDefault();
+      selectedBellIndex = (selectedBellIndex + 1) % bells.length;
+    } else if (key === " " || key === "enter") {
+      e.preventDefault();
+      if (bells[selectedBellIndex]) {
+        ringBell(bells[selectedBellIndex]);
+      }
     }
   } else if (gameState === GAME_STATES.PAUSED) {
     if (key === "p" || key === "escape" || key === "enter" || key === " ") {
@@ -147,6 +165,9 @@ canvas.addEventListener("mousemove", (e) => {
   const { x, y } = getCanvasCoords(e);
   const hit = getBellAt(x, y);
   bells.forEach((b) => (b.hovered = b === hit));
+  if (hit) {
+    selectedBellIndex = hit.id;
+  }
   canvas.style.cursor = hit ? "pointer" : "default";
 });
 
@@ -160,6 +181,7 @@ canvas.addEventListener("click", (e) => {
     const { x, y } = getCanvasCoords(e);
     const bell = getBellAt(x, y);
     if (bell) {
+      selectedBellIndex = bell.id;
       ringBell(bell);
     }
   }
@@ -477,6 +499,8 @@ function drawBells(dt, time) {
     ctx.lineTo(bell.x + 18, bell.y + 24);
     ctx.stroke();
 
+    const isSelected = gameState === GAME_STATES.PLAYING && bell.id === selectedBellIndex;
+
     // Expanding sound wave ring when rung
     if (bell.ring > 0) {
       const waveR = bell.radius + (1 - bell.ring) * 34;
@@ -487,15 +511,26 @@ function drawBells(dt, time) {
       ctx.stroke();
     }
 
-    // Subtle hover/active halo
-    if (bell.hovered || bell.ring > 0.1) {
-      const haloGrad = ctx.createRadialGradient(bell.x, bell.y, 4, bell.x, bell.y, 30);
+    // Subtle hover/selected/active halo
+    if (bell.hovered || isSelected || bell.ring > 0.1) {
+      const haloGrad = ctx.createRadialGradient(bell.x, bell.y, 4, bell.x, bell.y, 32);
       haloGrad.addColorStop(0, bell.glow);
       haloGrad.addColorStop(1, "rgba(255, 220, 130, 0)");
       ctx.fillStyle = haloGrad;
       ctx.beginPath();
-      ctx.arc(bell.x, bell.y, 30, 0, Math.PI * 2);
+      ctx.arc(bell.x, bell.y, 32, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Crisp selection ring around the active bell
+    if (isSelected) {
+      ctx.strokeStyle = "#ffe58f";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(bell.x, bell.y, 26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Pivot around the top hanger
@@ -548,6 +583,17 @@ function drawBells(dt, time) {
     ctx.fillText(bell.note, 0, 19);
 
     ctx.restore();
+
+    // Keycap badge (1-6) on each bell
+    ctx.fillStyle = isSelected ? "#ffe58f" : "rgba(18, 28, 38, 0.78)";
+    ctx.beginPath();
+    ctx.arc(bell.x + 17, bell.y - 22, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = isSelected ? "#2a1d06" : "#d9ede7";
+    ctx.font = "bold 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(bell.id + 1), bell.x + 17, bell.y - 21.5);
   }
 }
 
@@ -630,15 +676,15 @@ function drawStateOverlay() {
     drawOverlayCard("Monsoon Carillon", "Click or press Enter to Play", "#76b852");
   } else if (gameState === GAME_STATES.PLAYING) {
     ctx.save();
-    ctx.fillStyle = "rgba(15, 23, 32, 0.55)";
+    ctx.fillStyle = "rgba(15, 23, 32, 0.58)";
     ctx.beginPath();
-    ctx.roundRect(10, 10, 190, 26, 6);
+    ctx.roundRect(10, 10, 262, 26, 6);
     ctx.fill();
     ctx.fillStyle = "#d9ede7";
-    ctx.font = "12px system-ui, sans-serif";
+    ctx.font = "11px system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("Playing  |  P: Pause  W/L: Test", 18, 23);
+    ctx.fillText("1-6 / Arrows+Space / Click  |  P: Pause", 18, 23);
     ctx.restore();
   } else if (gameState === GAME_STATES.PAUSED) {
     drawOverlayCard("Paused", "Click or press P to Resume", "#62a6a0");
