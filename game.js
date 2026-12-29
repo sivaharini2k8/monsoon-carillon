@@ -30,6 +30,7 @@ function resetPuzzle() {
   winDelayTimer = 0;
   for (const t of terraces) {
     t.gateUnlocked = false;
+    t.gateOpen = 0;
   }
 }
 
@@ -94,12 +95,12 @@ window.addEventListener("keydown", (e) => {
 
 // Interactive tuned carillon bells mounted across the paddy terraces
 const bells = [
-  { id: 0, note: "C5", freq: 523.25, terraceIndex: 0, x: 74,  color: "#e6b85c", glow: "rgba(246, 208, 120, 0.7)" },
-  { id: 1, note: "D5", freq: 587.33, terraceIndex: 0, x: 268, color: "#dfb052", glow: "rgba(240, 200, 112, 0.7)" },
-  { id: 2, note: "E5", freq: 659.25, terraceIndex: 1, x: 86,  color: "#d9a94c", glow: "rgba(235, 196, 108, 0.7)" },
-  { id: 3, note: "G5", freq: 783.99, terraceIndex: 2, x: 274, color: "#e8c26d", glow: "rgba(248, 214, 130, 0.7)" },
-  { id: 4, note: "A5", freq: 880.0,  terraceIndex: 3, x: 96,  color: "#e0b558", glow: "rgba(242, 204, 118, 0.7)" },
-  { id: 5, note: "C6", freq: 1046.5, terraceIndex: 4, x: 268, color: "#f0cb78", glow: "rgba(255, 226, 146, 0.75)" },
+  { id: 0, note: "1", freq: 523.25, terraceIndex: 0, x: 74,  color: "#e6b85c", glow: "rgba(246, 208, 120, 0.7)" },
+  { id: 1, note: "2", freq: 587.33, terraceIndex: 0, x: 268, color: "#dfb052", glow: "rgba(240, 200, 112, 0.7)" },
+  { id: 2, note: "3", freq: 659.25, terraceIndex: 1, x: 86,  color: "#d9a94c", glow: "rgba(235, 196, 108, 0.7)" },
+  { id: 3, note: "4", freq: 783.99, terraceIndex: 2, x: 274, color: "#e8c26d", glow: "rgba(248, 214, 130, 0.7)" },
+  { id: 4, note: "5", freq: 880.0,  terraceIndex: 3, x: 96,  color: "#e0b558", glow: "rgba(242, 204, 118, 0.7)" },
+  { id: 5, note: "6", freq: 1046.5, terraceIndex: 4, x: 268, color: "#f0cb78", glow: "rgba(255, 226, 146, 0.75)" },
 ].map((b) => ({
   ...b,
   y: 0, // computed from terrace position below
@@ -508,24 +509,35 @@ function drawSluiceChannel(t, nextT, time) {
     ctx.stroke();
   }
 
-  // Acoustic sluice gate (opens & glows when unlocked)
-  if (t.gateUnlocked) {
-    // Open gate lifted aside with glowing teal crest
-    ctx.fillStyle = "rgba(130, 240, 224, 0.7)";
-    ctx.fillRect(sx - 6, sy - 6, 4, 14);
-    ctx.fillRect(sx + sw + 2, sy - 6, 4, 14);
-    ctx.strokeStyle = "rgba(170, 255, 240, 0.85)";
+  // Animated acoustic sluice gate (slides open & glows when unlocked)
+  const openAmt = t.gateOpen || 0;
+  const halfW = sw / 2 + 2;
+  const slide = openAmt * (sw * 0.55);
+
+  // Left gate leaf
+  ctx.fillStyle = "#5c4028";
+  ctx.fillRect(sx - 4 - slide, sy - 3, halfW + 2, 7);
+  ctx.fillStyle = "#7a5838";
+  ctx.fillRect(sx - 3 - slide, sy - 3, halfW + 1, 2);
+
+  // Right gate leaf
+  ctx.fillStyle = "#5c4028";
+  ctx.fillRect(sx + sw / 2 + slide, sy - 3, halfW + 2, 7);
+  ctx.fillStyle = "#7a5838";
+  ctx.fillRect(sx + sw / 2 + slide, sy - 3, halfW + 1, 2);
+
+  // Glowing acoustic wave along the opening gap
+  if (openAmt > 0.05) {
+    ctx.strokeStyle = `rgba(170, 255, 240, ${(0.25 + openAmt * 0.65).toFixed(3)})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(sx + 1, sy);
-    ctx.lineTo(sx + sw - 1, sy);
+    ctx.moveTo(sx + sw / 2 - slide + 2, sy);
+    ctx.lineTo(sx + sw / 2 + slide - 2, sy);
     ctx.stroke();
-  } else {
-    // Locked wooden sluice gate crossbeam at the top of the channel
-    ctx.fillStyle = "#5c4028";
-    ctx.fillRect(sx - 7, sy - 3, sw + 14, 7);
-    ctx.fillStyle = "#7a5838";
-    ctx.fillRect(sx - 6, sy - 3, sw + 12, 2);
+
+    ctx.fillStyle = `rgba(130, 240, 224, ${(openAmt * 0.45).toFixed(3)})`;
+    ctx.fillRect(sx - 6, sy - 5, 3, 12);
+    ctx.fillRect(sx + sw + 3, sy - 5, 3, 12);
   }
 
   // Spillway cascade into the next terrace
@@ -668,25 +680,14 @@ function drawBells(dt, time) {
     ctx.arc(0, 31, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Note label on the bell
+    // Bell number label (1-6 only)
     ctx.fillStyle = "#3b280b";
-    ctx.font = "bold 10px system-ui, sans-serif";
+    ctx.font = "bold 12px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(bell.note, 0, 19);
 
     ctx.restore();
-
-    // Keycap badge (1-6) on each bell
-    ctx.fillStyle = isSelected ? "#ffe58f" : "rgba(18, 28, 38, 0.78)";
-    ctx.beginPath();
-    ctx.arc(bell.x + 17, bell.y - 22, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = isSelected ? "#2a1d06" : "#d9ede7";
-    ctx.font = "bold 9px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(bell.id + 1), bell.x + 17, bell.y - 21.5);
   }
 }
 
@@ -825,8 +826,11 @@ function render(now) {
   drawDistantHills();
 
   for (let i = 0; i < terraces.length; i++) {
-    drawTerrace(terraces[i], time);
-    drawSluiceChannel(terraces[i], terraces[i + 1], time);
+    const t = terraces[i];
+    const targetOpen = t.gateUnlocked ? 1 : 0;
+    t.gateOpen = (t.gateOpen || 0) + (targetOpen - (t.gateOpen || 0)) * Math.min(1, activeDt * 5);
+    drawTerrace(t, time);
+    drawSluiceChannel(t, terraces[i + 1], time);
   }
 
   if (comboFeedbackTimer > 0) {
