@@ -98,6 +98,19 @@ const gateOpenProgress = TERRACES.map(() => 0); // 0 = closed, 1 = open
 // Rotating puzzle rings connected to the 3 acoustic gates
 const ringAngles = [0.8, -1.3, 2.1];
 const ringTargetAngles = [0.8, -1.3, 2.1];
+const ringVel = [0, 0, 0];
+
+function transferRingMomentum(sourceIndex, impulse) {
+  if (sourceIndex < 0 || sourceIndex >= 3) return;
+  ringVel[sourceIndex] += impulse;
+  // Transfer opposite-direction momentum to neighbouring connected rings
+  if (sourceIndex - 1 >= 0) {
+    ringVel[sourceIndex - 1] -= impulse * 0.52;
+  }
+  if (sourceIndex + 1 < 3) {
+    ringVel[sourceIndex + 1] -= impulse * 0.52;
+  }
+}
 
 function resetGates() {
   currentGateIndex = 0;
@@ -113,6 +126,9 @@ function resetGates() {
   ringTargetAngles[0] = 0.8;
   ringTargetAngles[1] = -1.3;
   ringTargetAngles[2] = 2.1;
+  ringVel[0] = 0;
+  ringVel[1] = 0;
+  ringVel[2] = 0;
 }
 
 function isTerraceGateLocked(terraceIndex) {
@@ -249,6 +265,10 @@ function ringBell(bell) {
   bell.glow = 1;
   bell.ringTime = elapsed;
   playBellTone(bell.freq);
+  // Inject momentum into the active puzzle ring and transfer to neighbours
+  const activeRing = Math.min(currentGateIndex, 2);
+  const direction = bell.index % 2 === 0 ? 1 : -1;
+  transferRingMomentum(activeRing, direction * (3.2 + bell.index * 0.35));
   checkChordHit(bell.note);
 }
 
@@ -743,18 +763,31 @@ function update(dt) {
     }
   }
 
-  // Smoothly rotate puzzle rings
+  // Smoothly rotate puzzle rings with momentum transfer and damping
+  // Exchange small continuous momentum between neighbouring rings
+  const coupling = 1.6 * dt;
+  const v0 = ringVel[0];
+  const v1 = ringVel[1];
+  const v2 = ringVel[2];
+  ringVel[0] += (-v1 - v0) * coupling * 0.35;
+  ringVel[1] += (-v0 - v2 - 2 * v1) * coupling * 0.25;
+  ringVel[2] += (-v1 - v2) * coupling * 0.35;
+
+  const damping = Math.exp(-2.6 * dt);
   for (let g = 0; g < 3; g++) {
     if (g < currentGateIndex) {
-      // Unlocked: smoothly align to 0 rad (top marker)
-      ringAngles[g] += (0 - ringAngles[g]) * Math.min(1, dt * 6);
+      // Unlocked: damped spring aligns smoothly to 0 rad (top marker)
+      const spring = -14 * ringAngles[g] - 4.8 * ringVel[g];
+      ringVel[g] += spring * dt;
+      ringAngles[g] += ringVel[g] * dt;
     } else if (g === currentGateIndex) {
-      // Active: gentle continuous oscillation around its target angle
-      ringTargetAngles[g] += Math.sin(elapsed * 0.9 + g) * dt * 0.25;
-      ringAngles[g] += (ringTargetAngles[g] - ringAngles[g]) * Math.min(1, dt * 4.5);
+      // Active: coast with realistic inertia and damping
+      ringVel[g] *= damping;
+      ringAngles[g] += ringVel[g] * dt;
     } else {
-      // Locked waiting: slow ambient drift
-      ringAngles[g] += dt * (g % 2 === 0 ? 0.22 : -0.18);
+      // Locked waiting: coast with damping plus subtle ambient drift
+      ringVel[g] *= damping;
+      ringAngles[g] += ringVel[g] * dt + dt * (g % 2 === 0 ? 0.12 : -0.1);
     }
   }
 }
