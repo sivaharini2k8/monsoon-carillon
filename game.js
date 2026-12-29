@@ -4,6 +4,60 @@ const ctx = canvas.getContext("2d");
 const WIDTH = canvas.width;
 const HEIGHT = canvas.height;
 
+// Game states
+const GAME_STATES = Object.freeze({
+  MENU: "Menu",
+  PLAYING: "Playing",
+  PAUSED: "Paused",
+  WIN: "Win",
+  LOSE: "Lose",
+});
+
+let gameState = GAME_STATES.MENU;
+
+function setState(nextState) {
+  if (!Object.values(GAME_STATES).includes(nextState)) return;
+  if (gameState === nextState) return;
+  gameState = nextState;
+}
+
+// Basic keyboard state-switching controls
+window.addEventListener("keydown", (e) => {
+  const key = e.key.toLowerCase();
+
+  if (gameState === GAME_STATES.MENU && (key === "enter" || key === " ")) {
+    e.preventDefault();
+    setState(GAME_STATES.PLAYING);
+  } else if (gameState === GAME_STATES.PLAYING) {
+    if (key === "p" || key === "escape") {
+      setState(GAME_STATES.PAUSED);
+    } else if (key === "w") {
+      setState(GAME_STATES.WIN);
+    } else if (key === "l") {
+      setState(GAME_STATES.LOSE);
+    }
+  } else if (gameState === GAME_STATES.PAUSED) {
+    if (key === "p" || key === "escape" || key === "enter" || key === " ") {
+      e.preventDefault();
+      setState(GAME_STATES.PLAYING);
+    }
+  } else if (gameState === GAME_STATES.WIN || gameState === GAME_STATES.LOSE) {
+    if (key === "enter" || key === " " || key === "r") {
+      e.preventDefault();
+      setState(GAME_STATES.MENU);
+    }
+  }
+});
+
+// Basic click/tap state-switching
+canvas.addEventListener("click", () => {
+  if (gameState === GAME_STATES.MENU || gameState === GAME_STATES.PAUSED) {
+    setState(GAME_STATES.PLAYING);
+  } else if (gameState === GAME_STATES.WIN || gameState === GAME_STATES.LOSE) {
+    setState(GAME_STATES.MENU);
+  }
+});
+
 // Animated raindrops
 const raindrops = Array.from({ length: 90 }, () => ({
   x: Math.random() * WIDTH,
@@ -334,11 +388,61 @@ function drawRain(dt) {
   }
 }
 
+function drawOverlayCard(title, subtitle, accentColor) {
+  ctx.save();
+  ctx.fillStyle = "rgba(15, 23, 32, 0.62)";
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  ctx.fillStyle = "rgba(22, 34, 46, 0.88)";
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(42, 215, WIDTH - 84, 150, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#e8f3ef";
+  ctx.font = "bold 26px system-ui, sans-serif";
+  ctx.fillText(title, WIDTH / 2, 268);
+
+  ctx.fillStyle = "#b7cec8";
+  ctx.font = "14px system-ui, sans-serif";
+  ctx.fillText(subtitle, WIDTH / 2, 314);
+  ctx.restore();
+}
+
+function drawStateOverlay() {
+  if (gameState === GAME_STATES.MENU) {
+    drawOverlayCard("Monsoon Carillon", "Click or press Enter to Play", "#76b852");
+  } else if (gameState === GAME_STATES.PLAYING) {
+    ctx.save();
+    ctx.fillStyle = "rgba(15, 23, 32, 0.55)";
+    ctx.beginPath();
+    ctx.roundRect(10, 10, 190, 26, 6);
+    ctx.fill();
+    ctx.fillStyle = "#d9ede7";
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Playing  |  P: Pause  W/L: Test", 18, 23);
+    ctx.restore();
+  } else if (gameState === GAME_STATES.PAUSED) {
+    drawOverlayCard("Paused", "Click or press P to Resume", "#62a6a0");
+  } else if (gameState === GAME_STATES.WIN) {
+    drawOverlayCard("Harvest Saved!", "Click or press Enter for Menu", "#9ad970");
+  } else if (gameState === GAME_STATES.LOSE) {
+    drawOverlayCard("Terrace Flooded", "Click or press Enter for Menu", "#e07a5f");
+  }
+}
+
 let lastTime = performance.now();
 
 function render(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
+  const activeDt = gameState === GAME_STATES.PAUSED ? 0 : dt;
   const time = now / 1000;
 
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
@@ -352,8 +456,9 @@ function render(now) {
   }
 
   drawRiceSprouts(time);
-  drawRipples(dt);
-  drawRain(dt);
+  drawRipples(activeDt);
+  drawRain(activeDt);
+  drawStateOverlay();
 
   requestAnimationFrame(render);
 }
