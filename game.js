@@ -93,6 +93,9 @@ let currentGateIndex = 0;
 let matchedNotes = new Set();
 let wrongFlash = 0;
 let gateUnlockFlash = 0;
+let feedbackText = "";
+let feedbackColor = "#e8fff3";
+let feedbackTimer = 0;
 const gateOpenProgress = TERRACES.map(() => 0); // 0 = closed, 1 = open
 
 // Rotating puzzle rings connected to the 3 acoustic gates
@@ -117,6 +120,25 @@ function resetGates() {
   ringVel[0] = 0;
   ringVel[1] = 0;
   ringVel[2] = 0;
+  feedbackText = "";
+  feedbackTimer = 0;
+}
+
+function normalizeAngle(a) {
+  let r = a % (Math.PI * 2);
+  if (r > Math.PI) r -= Math.PI * 2;
+  if (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+function isRingAligned(gateIdx) {
+  return Math.abs(normalizeAngle(ringAngles[gateIdx])) < 0.9;
+}
+
+function showFeedback(text, color, duration = 1.2) {
+  feedbackText = text;
+  feedbackColor = color;
+  feedbackTimer = duration;
 }
 
 function applyRingMomentum(bellIndex) {
@@ -154,24 +176,34 @@ function checkChordHit(note) {
   if (gate.chord.includes(note)) {
     matchedNotes.add(note);
     // Nudge the active puzzle ring toward alignment
-    ringTargetAngles[currentGateIndex] *= 0.45;
+    ringTargetAngles[currentGateIndex] *= 0.35;
     // Check if the full harmonic chord is struck
     if (matchedNotes.size === gate.chord.length) {
-      ringTargetAngles[currentGateIndex] = 0;
-      gateUnlockFlash = 1.0;
-      matchedNotes.clear();
-      currentGateIndex += 1;
-      if (currentGateIndex >= ACOUSTIC_GATES.length) {
-        setTimeout(() => {
-          if (currentState === GAME_STATES.PLAYING) {
-            setState(GAME_STATES.WIN);
-          }
-        }, 450);
+      if (isRingAligned(currentGateIndex)) {
+        ringTargetAngles[currentGateIndex] = 0;
+        gateUnlockFlash = 1.0;
+        showFeedback(`${gate.name} Unlocked!`, "#9bf5cd", 1.35);
+        matchedNotes.clear();
+        currentGateIndex += 1;
+        if (currentGateIndex >= ACOUSTIC_GATES.length) {
+          setTimeout(() => {
+            if (currentState === GAME_STATES.PLAYING) {
+              setState(GAME_STATES.WIN);
+            }
+          }, 550);
+        }
+      } else {
+        // Combination matched, gently pull ring into alignment for next strike
+        ringTargetAngles[currentGateIndex] = 0;
+        showFeedback("Ring Not Aligned — Strike Again!", "#ffe082", 1.35);
       }
+    } else {
+      showFeedback(`Matched ${note}`, "#ffe8a3", 0.7);
     }
   } else {
-    wrongFlash = 0.8;
+    wrongFlash = 0.85;
     matchedNotes.clear();
+    showFeedback("Wrong Bell — Try Again", "#ffb3b3", 1.1);
   }
 }
 
@@ -683,6 +715,19 @@ function drawTitleOverlay() {
     ctx.textBaseline = "middle";
     ctx.fillText(note, x + pillW / 2, pillY + pillH / 2 + 0.5);
   });
+
+  // Success / failure feedback badge
+  if (feedbackTimer > 0 && feedbackText) {
+    const alpha = Math.min(1, feedbackTimer * 2);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = feedbackColor;
+    ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(feedbackText, W / 2, py + panelH + 6);
+    ctx.restore();
+  }
 }
 
 function drawOverlay(title, subtitle, hint) {
@@ -757,6 +802,9 @@ function update(dt) {
   }
   if (gateUnlockFlash > 0) {
     gateUnlockFlash = Math.max(0, gateUnlockFlash - dt * 1.4);
+  }
+  if (feedbackTimer > 0) {
+    feedbackTimer = Math.max(0, feedbackTimer - dt);
   }
 
   // Smoothly animate unlocked acoustic gates sliding open
