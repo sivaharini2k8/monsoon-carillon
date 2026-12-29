@@ -30,7 +30,10 @@ h1 {
 }
 
 #game-canvas {
-  max-width: 100%;
+  width: 100%;
+  max-width: 360px;
+  max-height: 85vh;
+  aspect-ratio: 360 / 600;
   height: auto;
   border: 1px solid #334155;
   border-radius: 8px;
