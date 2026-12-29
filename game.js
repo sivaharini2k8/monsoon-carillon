@@ -839,29 +839,68 @@ function drawRisingWater(t) {
 }
 
 function drawFloodWarning(t) {
-  const ratio = waterLevel / H;
-  if (ratio < 0.72 || currentState !== GAME_STATES.PLAYING) return;
-  const urgency = Math.min(1, (ratio - 0.72) / 0.28);
-  const pulse = 0.5 + 0.5 * Math.sin(t * (7 + urgency * 7));
+  if (currentState !== GAME_STATES.PLAYING) return;
+  const ratio = Math.min(1, Math.max(0, waterLevel / H));
 
-  // Pulsing red border vignette warning
+  let level = "LOW";
+  let badgeBg = "rgba(24, 92, 86, 0.76)";
+  let badgeText = "#b8f7e4";
+  let borderColor = null;
+  let pulse = 0;
+
+  if (ratio >= 0.72) {
+    level = "HIGH";
+    const urgency = Math.min(1, (ratio - 0.72) / 0.28);
+    pulse = 0.5 + 0.5 * Math.sin(t * (7 + urgency * 8));
+    badgeBg = `rgba(155, 28, 28, ${0.78 + pulse * 0.2})`;
+    badgeText = "#ffe5e5";
+    borderColor = `rgba(255, 86, 86, ${(0.35 + urgency * 0.5) * pulse})`;
+  } else if (ratio >= 0.4) {
+    level = "MEDIUM";
+    const urgency = (ratio - 0.4) / 0.32;
+    pulse = 0.5 + 0.5 * Math.sin(t * (4 + urgency * 3));
+    badgeBg = `rgba(158, 108, 24, ${0.74 + pulse * 0.16})`;
+    badgeText = "#fff0c2";
+    borderColor = `rgba(255, 196, 72, ${(0.22 + urgency * 0.28) * pulse})`;
+  }
+
+  // Pulsing border vignette intensifying with water level
+  if (borderColor) {
+    ctx.save();
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = level === "HIGH" ? 6 + ((ratio - 0.72) / 0.28) * 6 : 4;
+    ctx.strokeRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // LOW / MEDIUM / HIGH water level badge
   ctx.save();
-  ctx.strokeStyle = `rgba(255, 86, 86, ${(0.35 + urgency * 0.45) * pulse})`;
-  ctx.lineWidth = 6 + urgency * 6;
-  ctx.strokeRect(0, 0, W, H);
-
-  // Crisp warning banner
-  ctx.fillStyle = `rgba(145, 28, 28, ${0.72 + pulse * 0.2})`;
+  ctx.fillStyle = badgeBg;
   ctx.beginPath();
-  ctx.roundRect(W / 2 - 74, 62, 148, 22, 6);
+  ctx.roundRect(W / 2 - 68, 62, 136, 20, 6);
   ctx.fill();
 
-  ctx.fillStyle = "#ffe5e5";
-  ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  ctx.fillStyle = badgeText;
+  ctx.font = "700 10.5px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("⚠ FLOOD WARNING", W / 2, 73.5);
+  ctx.fillText(level === "HIGH" ? `⚠ WATER: ${level}` : `WATER: ${level}`, W / 2, 72.5);
   ctx.restore();
+
+  // Slim water-level gauge on right edge
+  const gx = W - 12;
+  const gy = 96;
+  const gh = H - 150;
+  ctx.fillStyle = "rgba(10, 24, 28, 0.55)";
+  ctx.beginPath();
+  ctx.roundRect(gx, gy, 6, gh, 3);
+  ctx.fill();
+
+  const fillH = gh * ratio;
+  ctx.fillStyle = level === "HIGH" ? "#ff5c5c" : level === "MEDIUM" ? "#ffc448" : "#5ce0c4";
+  ctx.beginPath();
+  ctx.roundRect(gx, gy + gh - fillH, 6, fillH, 3);
+  ctx.fill();
 }
 
 function drawLoseScreen() {
