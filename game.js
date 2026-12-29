@@ -140,7 +140,9 @@ let waterLevel = 0; // Rising floodwater height in px (0 = bottom, H = top)
 let isHeavyRain = false;
 const gateOpenProgress = TERRACES.map(() => 0); // 0 = closed, 1 = open
 
-const RETRY_BTN = { x: W / 2 - 58, y: H / 2 + 28, w: 116, h: 36 };
+const RETRY_BTN = { x: W / 2 - 60, y: H / 2 + 52, w: 120, h: 36 };
+const NEXT_BTN = { x: W / 2 - 70, y: H / 2 + 44, w: 140, h: 36 };
+const WIN_RETRY_BTN = { x: W / 2 - 54, y: H / 2 + 88, w: 108, h: 28 };
 
 // Rotating puzzle rings connected to the 3 acoustic gates
 const ringAngles = [0.8, -1.3, 2.1];
@@ -236,16 +238,12 @@ function checkChordHit(note) {
           score += 150;
           if (currentLevelIndex + 1 < LEVELS.length) {
             level2Unlocked = true;
-            pendingLevelIndex = currentLevelIndex + 1;
-            levelTransitionTimer = 1.8;
-            showFeedback("Level 1 Complete!", "#9bf5cd", 1.8);
-          } else {
-            setTimeout(() => {
-              if (currentState === GAME_STATES.PLAYING) {
-                setState(GAME_STATES.WIN);
-              }
-            }, 600);
           }
+          setTimeout(() => {
+            if (currentState === GAME_STATES.PLAYING) {
+              setState(GAME_STATES.WIN);
+            }
+          }, 550);
         }
       } else {
         // Combination matched, gently pull ring into alignment for next strike
@@ -936,26 +934,134 @@ function drawFloodWarning(t) {
   ctx.fill();
 }
 
-function drawLoseScreen() {
-  ctx.fillStyle = "rgba(10, 20, 26, 0.72)";
+function drawWinScreen() {
+  const hasNext = currentLevelIndex + 1 < LEVELS.length;
+  ctx.fillStyle = "rgba(8, 22, 24, 0.72)";
   ctx.fillRect(0, 0, W, H);
+
+  // Polished card panel
+  const cardX = W / 2 - 128;
+  const cardY = H / 2 - 118;
+  const cardW = 256;
+  const cardH = hasNext ? 248 : 220;
+
+  ctx.fillStyle = "rgba(16, 44, 42, 0.94)";
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 16);
+  ctx.fill();
+  ctx.strokeStyle = "#9bf5cd";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Golden crest circle
+  ctx.fillStyle = "rgba(255, 214, 102, 0.18)";
+  ctx.beginPath();
+  ctx.arc(W / 2, cardY + 34, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffe082";
+  ctx.font = "700 22px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("★", W / 2, cardY + 35);
+
+  ctx.fillStyle = "#9bf5cd";
+  ctx.font = "800 24px system-ui, -apple-system, sans-serif";
+  ctx.fillText(hasNext ? "LEVEL 1 COMPLETE!" : "VICTORY!", W / 2, cardY + 74);
+
+  ctx.fillStyle = "#dcefe9";
+  ctx.font = "500 12.5px system-ui, -apple-system, sans-serif";
+  ctx.fillText(hasNext ? "All acoustic gates unlocked" : "The monsoon harvest is saved!", W / 2, cardY + 98);
+
+  // Stats pill
+  ctx.fillStyle = "rgba(10, 26, 26, 0.65)";
+  ctx.beginPath();
+  ctx.roundRect(W / 2 - 90, cardY + 116, 180, 30, 8);
+  ctx.fill();
+  ctx.fillStyle = "#ffe8a3";
+  ctx.font = "700 13px system-ui, -apple-system, sans-serif";
+  ctx.fillText(`SCORE: ${score}  •  GATES: 3/3`, W / 2, cardY + 131.5);
+
+  // Primary button: NEXT LEVEL (after Level 1) or PLAY AGAIN (after Level 2)
+  ctx.fillStyle = "#3b9c7e";
+  ctx.beginPath();
+  ctx.roundRect(NEXT_BTN.x, NEXT_BTN.y, NEXT_BTN.w, NEXT_BTN.h, 8);
+  ctx.fill();
+  ctx.strokeStyle = "#b8f7e4";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "700 13px system-ui, -apple-system, sans-serif";
+  ctx.fillText(hasNext ? "NEXT LEVEL" : "PLAY AGAIN", W / 2, NEXT_BTN.y + NEXT_BTN.h / 2 + 0.5);
+
+  // Secondary RETRY button after Level 1
+  if (hasNext) {
+    ctx.fillStyle = "rgba(38, 66, 70, 0.85)";
+    ctx.beginPath();
+    ctx.roundRect(WIN_RETRY_BTN.x, WIN_RETRY_BTN.y, WIN_RETRY_BTN.w, WIN_RETRY_BTN.h, 7);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(180, 220, 215, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#dcefe9";
+    ctx.font = "600 11.5px system-ui, -apple-system, sans-serif";
+    ctx.fillText("RETRY", W / 2, WIN_RETRY_BTN.y + WIN_RETRY_BTN.h / 2 + 0.5);
+  }
+}
+
+function drawLoseScreen() {
+  ctx.fillStyle = "rgba(14, 10, 14, 0.74)";
+  ctx.fillRect(0, 0, W, H);
+
+  // Card panel
+  const cardX = W / 2 - 124;
+  const cardY = H / 2 - 106;
+  const cardW = 248;
+  const cardH = 212;
+
+  ctx.fillStyle = "rgba(42, 20, 26, 0.94)";
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, 16);
+  ctx.fill();
+  ctx.strokeStyle = "#ff8585";
+  ctx.lineWidth = 2;
+  ctx.stroke();
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "#ffb3b3";
-  ctx.font = "800 30px system-ui, -apple-system, sans-serif";
-  ctx.fillText("GAME OVER", W / 2, H / 2 - 28);
 
-  ctx.fillStyle = "#dcefe9";
-  ctx.font = "500 13px system-ui, -apple-system, sans-serif";
-  ctx.fillText("The monsoon water reached the top", W / 2, H / 2 + 2);
+  // Warning icon badge
+  ctx.fillStyle = "rgba(255, 102, 102, 0.18)";
+  ctx.beginPath();
+  ctx.arc(W / 2, cardY + 32, 18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ff9999";
+  ctx.font = "700 20px system-ui, -apple-system, sans-serif";
+  ctx.fillText("!", W / 2, cardY + 33);
+
+  ctx.fillStyle = "#ffb3b3";
+  ctx.font = "800 26px system-ui, -apple-system, sans-serif";
+  ctx.fillText("GAME OVER", W / 2, cardY + 70);
+
+  ctx.fillStyle = "#f2dddd";
+  ctx.font = "500 12px system-ui, -apple-system, sans-serif";
+  ctx.fillText(`The monsoon water flooded Level ${currentLevelIndex + 1}`, W / 2, cardY + 95);
+
+  // Score pill
+  ctx.fillStyle = "rgba(22, 10, 14, 0.65)";
+  ctx.beginPath();
+  ctx.roundRect(W / 2 - 80, cardY + 114, 160, 28, 8);
+  ctx.fill();
+  ctx.fillStyle = "#ffe082";
+  ctx.font = "700 12.5px system-ui, -apple-system, sans-serif";
+  ctx.fillText(`SCORE: ${score}`, W / 2, cardY + 128.5);
 
   // RETRY button
-  ctx.fillStyle = "#3b8c7c";
+  ctx.fillStyle = "#c94c4c";
   ctx.beginPath();
   ctx.roundRect(RETRY_BTN.x, RETRY_BTN.y, RETRY_BTN.w, RETRY_BTN.h, 8);
   ctx.fill();
-  ctx.strokeStyle = "#9bf5cd";
+  ctx.strokeStyle = "#ffc2c2";
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
@@ -976,7 +1082,7 @@ function drawStateUI() {
       drawOverlay("Paused", "Tap or press P / Esc to Resume", "Enter: Resume  •  M: Menu");
       break;
     case GAME_STATES.WIN:
-      drawOverlay("Harvest Saved!", "Tap or press Enter to Play Again", "M: Menu");
+      drawWinScreen();
       break;
     case GAME_STATES.LOSE:
       drawLoseScreen();
@@ -1319,8 +1425,36 @@ canvas.addEventListener("mousemove", (e) => {
 });
 
 canvas.addEventListener("click", (e) => {
-  if (currentState === GAME_STATES.MENU || currentState === GAME_STATES.WIN) {
+  if (currentState === GAME_STATES.MENU) {
     setState(GAME_STATES.PLAYING);
+    return;
+  }
+  if (currentState === GAME_STATES.WIN) {
+    const { mx, my } = getCanvasCoords(e);
+    const hasNext = currentLevelIndex + 1 < LEVELS.length;
+    if (
+      mx >= NEXT_BTN.x &&
+      mx <= NEXT_BTN.x + NEXT_BTN.w &&
+      my >= NEXT_BTN.y &&
+      my <= NEXT_BTN.y + NEXT_BTN.h
+    ) {
+      if (hasNext) {
+        loadLevel(currentLevelIndex + 1);
+      } else {
+        score = 0;
+        loadLevel(0);
+      }
+      currentState = GAME_STATES.PLAYING;
+    } else if (
+      hasNext &&
+      mx >= WIN_RETRY_BTN.x &&
+      mx <= WIN_RETRY_BTN.x + WIN_RETRY_BTN.w &&
+      my >= WIN_RETRY_BTN.y &&
+      my <= WIN_RETRY_BTN.y + WIN_RETRY_BTN.h
+    ) {
+      loadLevel(currentLevelIndex);
+      currentState = GAME_STATES.PLAYING;
+    }
     return;
   }
   if (currentState === GAME_STATES.LOSE) {
